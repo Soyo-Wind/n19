@@ -25,6 +25,7 @@ module n19_processor #(
     output wire [DATA_W-1:0] dbg_ra,
     output wire [DATA_W-1:0] dbg_rb,
     output wire [ADDR_W-1:0] dbg_pc
+    output wire              dbg_halted;
 );
 
     // ------------------------------------------------------------------------
@@ -74,7 +75,8 @@ module n19_processor #(
         OP_READCA   = 5'd25, // cache  -> ra (idx:  rb)
         OP_READCB   = 5'd26, // cache  -> rb (idx:  ra)
         OP_PEAK     = 5'd27,
-        OP_STI      = 5'd28; // 割り込み許可
+        OP_STI      = 5'd28, // 割り込み許可
+        OP_HLT      = 5'd29;
 
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
@@ -83,6 +85,7 @@ module n19_processor #(
     reg [ADDR_W-1:0] pc;                 // プログラムカウンタ
     reg [ADDR_W-1:0] exp_vec;            // 例外ジャンプ先
     reg              int_en;             // 割り込み許可フラグ
+    reg              halted;             // halt flag
 
     // メモリ読み出し・フェッチ用ステートマシン定義
     localparam [1:0]
@@ -112,6 +115,7 @@ module n19_processor #(
     assign dbg_ra = ra;
     assign dbg_rb = rb;
     assign dbg_pc = pc;
+    assign dbg_halted = halted;
 
     // ------------------------------------------------------------------------
     // 3. 割り込みブロック（別クロックドメイン）と CDC（クロック乗せ換え）
@@ -151,6 +155,7 @@ module n19_processor #(
             rb          <= {DATA_W{1'b0}};
             pc          <= {ADDR_W{1'b0}};
             exp_vec     <= {ADDR_W{1'b0}};
+            halted      <= 1'b0;
             int_en      <= 1'b0;
             sp          <= {(SP_W+1){1'b0}};
             state       <= ST_IFETCH; // リセット直後は 0x000 の命令待ちから開始
@@ -238,6 +243,11 @@ module n19_processor #(
                             OP_SETEXP: exp_vec <= ra[ADDR_W-1:0];
                             OP_CLI:    int_en  <= 1'b0;
                             OP_STI:    int_en  <= 1'b1;
+                            OP_HLT: begin
+                                halted <= 1'b1;
+                                pc     <= pc; // pcを進めずにその場で止める
+                                state  <= ST_FETCH;
+                            end
 
                             // --- メモリ操作（自己改変の土台） ---
                             OP_SETMEM: begin
