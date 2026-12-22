@@ -23,9 +23,6 @@ module tb_n19_processor;
     wire [DATA_W-1:0] dbg_rb;
     wire [ADDR_W-1:0] dbg_pc;
 
-    // ------------------------------------------------------------------------
-    // 1. オペコード定義
-    // ------------------------------------------------------------------------
     localparam [4:0]
         OP_ADD      = 5'd0,
         OP_SUB      = 5'd1,
@@ -65,31 +62,25 @@ module tb_n19_processor;
         end
     endfunction
 
-    // ------------------------------------------------------------------------
-    // 2. テストチェック用変数・タスク
-    // ------------------------------------------------------------------------
     integer pass_cnt;
     integer fail_cnt;
     integer saw_int_handler;
 
     task check_eq;
-        input [8*24-1:0] name;
         input [DATA_W-1:0] actual;
         input [DATA_W-1:0] expected;
+        input [7:0]        test_id;
         begin
             if (actual === expected) begin
-                \$display("[PASS] %0s : got=0x%08h", name, actual);
+                \$display("[PASS] ID=%0d got=0x%08h", test_id, actual);
                 pass_cnt = pass_cnt + 1;
             end else begin
-                \$display("[FAIL] %0s : got=0x%08h, expected=0x%08h", name, actual, expected);
+                \$display("[FAIL] ID=%0d got=0x%08h exp=0x%08h", test_id, actual, expected);
                 fail_cnt = fail_cnt + 1;
             end
         end
     endtask
 
-    // ------------------------------------------------------------------------
-    // 3. DUT インスタンス化
-    // ------------------------------------------------------------------------
     n19_processor #(
         .DATA_W      (DATA_W),
         .ADDR_W      (ADDR_W),
@@ -110,9 +101,6 @@ module tb_n19_processor;
         .dbg_pc      (dbg_pc)
     );
 
-    // ------------------------------------------------------------------------
-    // 4. 同期RAMモデル（1サイクルレイテンシ）
-    // ------------------------------------------------------------------------
     reg [DATA_W-1:0] sync_ram [0:MEM_DEPTH-1];
 
     always @(posedge clk_sys) begin
@@ -122,25 +110,18 @@ module tb_n19_processor;
         mem_rdata <= sync_ram[mem_addr];
     end
 
-    // ------------------------------------------------------------------------
-    // 5. クロック生成
-    // ------------------------------------------------------------------------
     initial clk_sys = 1'b0;
-    always #5 clk_sys = ~clk_sys;   // 100MHz
+    always #5 clk_sys = ~clk_sys;
 
     initial clk_int = 1'b0;
-    always #13 clk_int = ~clk_int;  // 約38.5MHz
+    always #13 clk_int = ~clk_int;
 
-    // 割り込みハンドラ突入の監視
     always @(posedge clk_sys) begin
         if (rst_n && dbg_pc == 12'h050) begin
             saw_int_handler <= 1;
         end
     end
 
-    // ------------------------------------------------------------------------
-    // 6. テストシナリオ
-    // ------------------------------------------------------------------------
     integer i;
     integer wait_cycles;
 
@@ -159,14 +140,34 @@ module tb_n19_processor;
             sync_ram[i] = enc(OP_NOP);
         end
 
-        // テストデータ
         sync_ram[12'h100] = 32'd10;
 
-        // テストプログラム（0x000〜）
         sync_ram[12'h000] = enc(OP_NOP);
         sync_ram[12'h001] = enc(OP_NOP);
-        sync_ram[12'h002] = enc(OP_READMB); // rb <- mem[ra] (ra=0x100 -> rb=10)
-        sync_ram[12'h003] = enc(OP_ADD);    // ra <- ra + rb (0x10A)
-        sync_ram[12'h004] = enc(OP_PUSH);   // stack[0] <- 0x10A
-        sync_ram[12'h005] = enc(OP_SETCAC); // cache[10] <- 0x10A
-        sync_ram[12'h006] = enc(OP_READCA); // ra <-
+        sync_ram[12'h002] = enc(OP_READMB);
+        sync_ram[12'h003] = enc(OP_ADD);
+        sync_ram[12'h004] = enc(OP_PUSH);
+        sync_ram[12'h005] = enc(OP_SETCAC);
+        sync_ram[12'h006] = enc(OP_READCA);
+        sync_ram[12'h007] = enc(OP_POP);
+        sync_ram[12'h008] = enc(OP_SETEXP);
+        sync_ram[12'h009] = enc(OP_STI);
+        sync_ram[12'h00A] = enc(OP_NOP);
+        sync_ram[12'h00B] = enc(OP_NOP);
+
+        sync_ram[12'h050] = enc(OP_NOT);
+        sync_ram[12'h051] = enc(OP_RET);
+
+        #20;
+        rst_n = 1'b1;
+
+        @(posedge clk_sys);
+        force dut.ra = 32'h0000_0100;
+        @(posedge clk_sys);
+        release dut.ra;
+
+        repeat (6) @(posedge clk_sys);
+        check_eq(dbg_rb, 32'd10, 8'd1);
+        check_eq(dbg_ra, 32'h0000_010A, 8'd2);
+
+        repeat (4) @(posedge clk_sys);
