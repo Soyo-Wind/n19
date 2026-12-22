@@ -2,33 +2,29 @@
 
 module tb_n19_processor;
 
-    // パラメータ定義
     localparam DATA_W      = 32;
     localparam ADDR_W      = 12;
     localparam STACK_DEPTH = 256;
     localparam CAC_SIZE    = 64;
     localparam MEM_DEPTH   = (1 << ADDR_W);
 
-    // クロック・リセット・割り込み信号
     reg               clk_sys;
     reg               clk_int;
     reg               rst_n;
     reg               int_err_raw;
 
-    // メモリバス
     wire [ADDR_W-1:0] mem_addr;
     wire [DATA_W-1:0] mem_wdata;
     wire              mem_we;
     wire              mem_flush;
     reg  [DATA_W-1:0] mem_rdata;
 
-    // デバッグ出力
     wire [DATA_W-1:0] dbg_ra;
     wire [DATA_W-1:0] dbg_rb;
     wire [ADDR_W-1:0] dbg_pc;
 
     // ------------------------------------------------------------------------
-    // 1. オペコード定義（n19_processor と同じ）
+    // 1. オペコード定義
     // ------------------------------------------------------------------------
     localparam [4:0]
         OP_ADD      = 5'd0,
@@ -60,9 +56,8 @@ module tb_n19_processor;
         OP_READCB   = 5'd26,
         OP_PEAK     = 5'd27,
         OP_STI      = 5'd28,
-        OP_NOP      = 5'd31; // 未定義スロットをNOPとして利用
+        OP_NOP      = 5'd31;
 
-    // 命令エンコード用関数（上位5bitにopcode、下位27bitは0）
     function [DATA_W-1:0] enc;
         input [4:0] op;
         begin
@@ -71,7 +66,29 @@ module tb_n19_processor;
     endfunction
 
     // ------------------------------------------------------------------------
-    // 2. DUT（n19_processor）のインスタンス化
+    // 2. テストチェック用変数・タスク
+    // ------------------------------------------------------------------------
+    integer pass_cnt;
+    integer fail_cnt;
+    integer saw_int_handler;
+
+    task check_eq;
+        input [8*24-1:0] name;
+        input [DATA_W-1:0] actual;
+        input [DATA_W-1:0] expected;
+        begin
+            if (actual === expected) begin
+                \$display("[PASS] %0s : got=0x%08h", name, actual);
+                pass_cnt = pass_cnt + 1;
+            end else begin
+                \$display("[FAIL] %0s : got=0x%08h, expected=0x%08h", name, actual, expected);
+                fail_cnt = fail_cnt + 1;
+            end
+        end
+    endtask
+
+    // ------------------------------------------------------------------------
+    // 3. DUT インスタンス化
     // ------------------------------------------------------------------------
     n19_processor #(
         .DATA_W      (DATA_W),
@@ -94,7 +111,7 @@ module tb_n19_processor;
     );
 
     // ------------------------------------------------------------------------
-    // 3. 同期RAMモデル（1サイクルレイテンシ）
+    // 4. 同期RAMモデル（1サイクルレイテンシ）
     // ------------------------------------------------------------------------
     reg [DATA_W-1:0] sync_ram [0:MEM_DEPTH-1];
 
@@ -106,93 +123,50 @@ module tb_n19_processor;
     end
 
     // ------------------------------------------------------------------------
-    // 4. クロック生成（別クロックドメインを模擬）
+    // 5. クロック生成
     // ------------------------------------------------------------------------
     initial clk_sys = 1'b0;
-    always #5 clk_sys = ~clk_sys;   // 100MHz (周期10ns)
+    always #5 clk_sys = ~clk_sys;   // 100MHz
 
     initial clk_int = 1'b0;
-    always #13 clk_int = ~clk_int;  // 約38.5MHz (周期26ns、非同期)
+    always #13 clk_int = ~clk_int;  // 約38.5MHz
+
+    // 割り込みハンドラ突入の監視
+    always @(posedge clk_sys) begin
+        if (rst_n && dbg_pc == 12'h050) begin
+            saw_int_handler <= 1;
+        end
+    end
 
     // ------------------------------------------------------------------------
-    // 5. テストシナリオ
+    // 6. テストシナリオ
     // ------------------------------------------------------------------------
     integer i;
+    integer wait_cycles;
 
     initial begin
-        // 波形ダンプ設定（GTKWave等で使用）
-        $dumpfile("tb_n19_processor.vcd");
-        $dumpvars(0, tb_n19_processor);
+        \$dumpfile("tb_n19_processor.vcd");
+        \$dumpvars(0, tb_n19_processor);
 
-        // 初期化
-        rst_n       = 1'b0;
-        int_err_raw = 1'b0;
-        mem_rdata   = {DATA_W{1'b0}};
+        rst_n           = 1'b0;
+        int_err_raw     = 1'b0;
+        mem_rdata       = {DATA_W{1'b0}};
+        pass_cnt        = 0;
+        fail_cnt        = 0;
+        saw_int_handler = 0;
 
         for (i = 0; i < MEM_DEPTH; i = i + 1) begin
             sync_ram[i] = enc(OP_NOP);
         end
 
-        // --- テスト用データ配置（アドレス 0x100〜） ---
-        sync_ram[12'h100] = 32'd10;      // 数値 10
-        sync_ram[12'h101] = 32'd20;      // 数値 20
-        sync_ram[12'h102] = 32'h0000_0050; // 例外ハンドラアドレス (0x050)
-        sync_ram[12'h103] = 32'h0000_0200; // データ書き込み先アドレス (0x200)
+        // テストデータ
+        sync_ram[12'h100] = 32'd10;
 
-        // --- テストプログラム配置（アドレス 0x000〜） ---
-        // ※ 即値ロード命令がないため、初期値として ra/rb に直接セットするか
-        //    データ領域から読む前提でテストします。
+        // テストプログラム（0x000〜）
         sync_ram[12'h000] = enc(OP_NOP);
         sync_ram[12'h001] = enc(OP_NOP);
-        // テスト1: メモリ 0x100(ra=10) と 0x101(rb=20) を読む
-        sync_ram[12'h002] = enc(OP_READMB); // rb <- mem[ra] (ra=0x100 のとき rb=10)
-        sync_ram[12'h003] = enc(OP_ADD);    // ra <- ra + rb
-        sync_ram[12'h004] = enc(OP_PUSH);   // スタックへ保存
-        sync_ram[12'h005] = enc(OP_SETCAC); // cache[rb] <- ra
-        sync_ram[12'h006] = enc(OP_READCA); // ra <- cache[rb]
-        sync_ram[12'h007] = enc(OP_POP);    // スタックから復帰
-        // テスト2: 割り込みベクタ設定 & 割り込み許可
-        sync_ram[12'h008] = enc(OP_SETEXP); // exp_vec <- ra[ADDR_W-1:0]
-        sync_ram[12'h009] = enc(OP_STI);    // int_en <- 1
-        sync_ram[12'h00A] = enc(OP_NOP);
-        sync_ram[12'h00B] = enc(OP_NOP);
-        sync_ram[12'h00C] = enc(OP_NOP);
-        sync_ram[12'h00D] = enc(OP_NOP);
-        sync_ram[12'h00E] = enc(OP_NOP);
-
-        // 例外ハンドラ（アドレス 0x050〜）
-        sync_ram[12'h050] = enc(OP_NOT);    // 割り込み突入確認用（ra をビット反転）
-        sync_ram[12'h051] = enc(OP_RET);    // 割り込み元へ復帰
-
-        // 状態モニタ
-        $monitor("t=%0t | pc=0x%03h | st=%0d | int_en=%b | ra=0x%08h | rb=0x%08h | mem_addr=0x%03h | we=%b",
-                 $time, dbg_pc, dut.state, dut.int_en, dbg_ra, dbg_rb, mem_addr, mem_we);
-
-        // リセット解除
-        #20;
-        rst_n = 1'b1;
-
-        // テスト用に ra=0x100 を初期注入（即値ロード命令がまだ無いため）
-        @(posedge clk_sys);
-        force dut.ra = 32'h0000_0100;
-        @(posedge clk_sys);
-        release dut.ra;
-
-        // OP_SETEXP / OP_STI が実行されるあたりまで待機
-        repeat (16) @(posedge clk_sys);
-
-        // 割り込み信号（clk_int ドメイン）を数サイクル発生
-        $display("=== Triggering interrupt (int_err_raw = 1) ===");
-        @(posedge clk_int);
-        int_err_raw = 1'b1;
-        repeat (2) @(posedge clk_int);
-        int_err_raw = 1'b0;
-
-        // 割り込み処理と復帰を観察
-        repeat (20) @(posedge clk_sys);
-
-        $display("=== Simulation Finished ===");
-        $finish;
-    end
-
-endmodule
+        sync_ram[12'h002] = enc(OP_READMB); // rb <- mem[ra] (ra=0x100 -> rb=10)
+        sync_ram[12'h003] = enc(OP_ADD);    // ra <- ra + rb (0x10A)
+        sync_ram[12'h004] = enc(OP_PUSH);   // stack[0] <- 0x10A
+        sync_ram[12'h005] = enc(OP_SETCAC); // cache[10] <- 0x10A
+        sync_ram[12'h006] = enc(OP_READCA); // ra <-
