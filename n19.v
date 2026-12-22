@@ -319,5 +319,4 @@ module n19_processor #(
             endcase
         end
     end
-
 endmodule
