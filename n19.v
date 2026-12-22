@@ -167,11 +167,11 @@ module n19_processor #(
             case (state)
                 // --- 1clk目: 同期RAMがデータアドレスをサンプリングするのを待つ ---
                 ST_MEM_WAIT: begin
-                    mem_addr <= pc;
+                    mem_addr <= pc;         // 次命令 (0x003) を同期RAMへ出す
                     state    <= ST_RELOAD;
                 end
 
-                // --- 2clk目: データ読み出し時のみ ra/rb へ取り込み ---
+                // --- 2clk目: データ取り込み ＆ 次命令(0x003)を先読み開始 ---
                 ST_RELOAD: begin
                     if (mem_read_en) begin
                         if (read_to_b)
@@ -181,8 +181,7 @@ module n19_processor #(
                         mem_read_en <= 1'b0;
                     end
 
-                    mem_addr <= pc;
-                    pc       <= pc + 1'b1;
+                    mem_addr <= pc + 1'b1;  // 次の次 (0x004) を先読み
                     state    <= ST_FETCH;
                 end
 
@@ -279,14 +278,12 @@ module n19_processor #(
 
                             // --- メモリ読み出し（同期RAM用2clkウェイト） ---
                             OP_READMA: begin
-                                pc          <= pc;
                                 mem_addr    <= rb[ADDR_W-1:0];
                                 read_to_b   <= 1'b0;
                                 mem_read_en <= 1'b1;
                                 state       <= ST_MEM_WAIT;
                             end
                             OP_READMB: begin
-                                pc          <= pc;
                                 mem_addr    <= ra[ADDR_W-1:0];
                                 read_to_b   <= 1'b1;
                                 mem_read_en <= 1'b1;
