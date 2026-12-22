@@ -24,7 +24,7 @@ module n19_processor #(
     // デバッグ用モニタ
     output wire [DATA_W-1:0] dbg_ra,
     output wire [DATA_W-1:0] dbg_rb,
-    output wire [ADDR_W-1:0] dbg_pc
+    output wire [ADDR_W-1:0] dbg_pc,
     output wire              dbg_halted;
 );
 
