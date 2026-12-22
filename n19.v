@@ -249,11 +249,12 @@ module n19_processor #(
                                 state  <= ST_FETCH;
                             end
 
-                            // --- メモリ操作（自己改変の土台） ---
+                            // --- メモリ操作 ---
                             OP_SETMEM: begin
                                 mem_addr  <= rb[ADDR_W-1:0];
                                 mem_wdata <= ra;
                                 mem_we    <= 1'b1;
+                                state     <= ST_MEM_WAIT;
                             end
                             OP_FLUSHMEM: mem_flush <= 1'b1;
 
