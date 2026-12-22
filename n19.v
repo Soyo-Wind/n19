@@ -254,6 +254,7 @@ module n19_processor #(
                                 mem_addr  <= rb[ADDR_W-1:0];
                                 mem_wdata <= ra;
                                 mem_we    <= 1'b1;
+                                mem_read_en <= 1'b0;
                                 state     <= ST_MEM_WAIT;
                             end
                             OP_FLUSHMEM: mem_flush <= 1'b1;
