@@ -22,6 +22,7 @@ jobs:
 
       - name: Generate Schematic SVG
         run: |
+          yosys -p "read_verilog n19_processor.v; ls"
           yosys -p "
             read_verilog n19_processor.v;
             hierarchy -check -top n19_processor -chparam STACK_DEPTH 4 -chparam CAC_SIZE 4;
