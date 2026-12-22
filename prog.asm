@@ -34,9 +34,8 @@ ADD             ; ra = ra + rb
 SUB             ; ra = ra - rb
 MUL             ; ra = ra * rb
 
-; 終わり（同じ命令を踏み続けるか、0番地へ戻る）
-JMP             ; ra のアドレスへジャンプ
-
+; 終わり
+HLT
 ; --- データ領域（.org で離れた番地に定数を配置） ---
 .org 0x010
 const_1:
