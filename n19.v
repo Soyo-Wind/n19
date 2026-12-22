@@ -76,7 +76,8 @@ module n19_processor #(
         OP_READCB   = 5'd26, // cache  -> rb (idx:  ra)
         OP_PEAK     = 5'd27,
         OP_STI      = 5'd28, // 割り込み許可
-        OP_HLT      = 5'd29;
+        OP_HLT      = 5'd29,
+        OP_SWAP     = 5'd30;
 
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
@@ -228,6 +229,11 @@ module n19_processor #(
                             OP_OR:     ra <= ra | rb;
                             OP_NOT:    ra <= ~ra;
                             OP_XOR:    ra <= ra ^ rb;
+                            OP_SWAP: begin
+                                ra    <= rb;
+                                rb    <= ra;
+                                state <= ST_IFETCH;
+                            end
 
                             // --- 制御・ジャンプ ---
                             OP_JMP: begin
