@@ -77,7 +77,8 @@ module n19_processor #(
         OP_PEAK     = 5'd27,
         OP_STI      = 5'd28, // 割り込み許可
         OP_HLT      = 5'd29,
-        OP_SWAP     = 5'd30;
+        OP_SWAP     = 5'd30,
+        OP_ONE      = 5'd31;
 
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
@@ -232,6 +233,10 @@ module n19_processor #(
                             OP_SWAP: begin
                                 ra    <= rb;
                                 rb    <= ra;
+                                state <= ST_IFETCH;
+                            end
+                            OP_ONE: begin
+                                ra    <= {{(DATA_W-1){1'b0}}, 1'b1};
                                 state <= ST_IFETCH;
                             end
 
