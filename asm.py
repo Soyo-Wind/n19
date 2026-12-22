@@ -11,6 +11,29 @@ OPCODES = {
     "STI": 28,     "HLT": 29,     "SWAP": 30,    "ONE": 31
 }
 
+def expand_literal_shift_add(val: int):
+    """
+    val (0..0xFFFFFFFF) を ra に生成する命令列を返す。
+    (rb と stack を一時使用する)
+    """
+    val &= 0xFFFFFFFF
+    if val == 0:
+        return ["ONE", "SWAP", "ONE", "SUB"]  # ra = 1 - 1 = 0
+    if val == 1:
+        return ["ONE"]
+
+    bits = bin(val)[2:]  # 例: 15 -> "1111"
+    ops = ["ONE"]        # MSB は必ず 1 なので ra = 1 からスタート
+
+    for b in bits[1:]:
+        # ra = ra * 2 (ra を PUSH → SWAP で rb に → POP で ra に戻して ADD)
+        ops += ["PUSH", "SWAP", "POP", "ADD"]
+        if b == "1":
+            # ra = ra + 1
+            ops += ["PUSH", "ONE", "SWAP", "POP", "ADD"]
+
+    return ops
+
 def assemble(source: str) -> list[int]:
     lines = []
     labels = {}
