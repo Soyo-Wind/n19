@@ -7,6 +7,8 @@ module tb_n19;
     localparam MEM_DEPTH   = (1 << ADDR_W);
     localparam STACK_DEPTH = 256;
     localparam CAC_SIZE    = 64;
+    localparam MAX_CYCLES = 10000;
+    integer cycle_cnt;
 
     reg clk_sys;
     reg clk_int;
@@ -92,11 +94,7 @@ module tb_n19;
         $monitor("[%0t] PC=0x%03h RA=0x%08h RB=0x%08h | mem_addr=0x%03h mem_rdata=0x%08h we=%b",
                  $time, dbg_pc, dbg_ra, dbg_rb, mem_addr, mem_rdata, mem_we);
 
-        // HLT またはタイムアウトまで実行
-        localparam MAX_CYCLES = 10000;
-        integer cycle_cnt;
         cycle_cnt = 0;
-
         while (!dbg_halted && cycle_cnt < MAX_CYCLES) begin
             @(posedge clk_sys);
             cycle_cnt = cycle_cnt + 1;
