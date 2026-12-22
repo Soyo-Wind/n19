@@ -25,7 +25,7 @@ jobs:
           yosys -p "
             read_verilog n19.v;
             hierarchy -check -top n19_processor -chparam STACK_DEPTH 4 -chparam CAC_SIZE 4;
-            proc; opt; memory -nomap; opt_clean;
+            proc; opt; memory -nomap; opt_clean; opt_merge; memory -nomap; opt -full;
             write_json n19.json
           "
           netlistsvg n19.json -o n19_schematic.svg
