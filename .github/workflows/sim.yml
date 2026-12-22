@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Icarus Verilog
         run: |
@@ -22,6 +22,20 @@ jobs:
 
       - name: Compile Verilog
         run: iverilog -g2001 -Wall -o sim.vvp n19.v test.v
+
+      - name: Generate Schematic SVG
+        run: |
+          sudo apt-get install -y yosys nodejs npm
+          sudo npm install -g netlistsvg
+          yosys -p "read_verilog n19.v; prep -top n19_processor; opt; write_json n19.json"
+          netlistsvg n19.json -o n19_schematic.svg
+
+      - name: Upload Schematic SVG
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schematic-svg
+          path: n19_schematic.svg
 
       - name: Run Simulation & Check Result
         run: |
@@ -37,7 +51,7 @@ jobs:
 
       - name: Upload waveform (VCD)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: simulation-waveform
           path: tb_n19_processor.vcd
