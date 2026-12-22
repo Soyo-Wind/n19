@@ -15,7 +15,26 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Assemble Program (Generate prog.hex)
+        run: |
+          python3 n19_asm.py prog.asm prog.hex
+          test -s prog.hex || { echo "prog.hex was not generated or is empty!"; exit 1; }
+          echo "Generated prog.hex ($(wc -l < prog.hex) words)"
+
+      - name: Upload Assembled Hex
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: assembled-hex
+          path: prog.hex
+          if-no-files-found: warn
 
       - name: Compile Verilog
         run: iverilog -g2001 -Wall -o sim.vvp n19.v test.v
@@ -51,7 +70,7 @@ jobs:
 
       - name: Upload waveform (VCD)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: simulation-waveform
           path: tb_n19_processor.vcd
