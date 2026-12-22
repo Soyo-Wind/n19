@@ -174,7 +174,7 @@ module n19_processor #(
                     else
                         ra <= mem_rdata;
 
-                    mem_addr <= pc;
+                    mem_addr <= pc + 1'b1;
                     state    <= ST_FETCH;
                 end
 
@@ -182,17 +182,18 @@ module n19_processor #(
                 default: begin
                     mem_addr <= pc;
 
-                    // 例外・割り込み処理（復帰先を積んで exp_vec へジャンプ）
+                    // 例外・割り込み処理
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
                             call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, pc};
                             sp             <= sp + 1'b1;
                         end
                         pc     <= exp_vec;
-                        int_en <= 1'b0; // 多重割り込み防止
+                        int_en <= 1'b0;
+                        state    <= ST_MEM_WAIT;
                     end else begin
-                        // 通常実行
                         pc <= pc + 1'b1;
+                        mem_addr <= pc + 1'b1;
 
                         case (op)
                             // --- 演算・ビット操作 ---
