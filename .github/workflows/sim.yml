@@ -32,7 +32,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Compile Verilog
-        run: iverilog -g2001 -Wall -o sim.vvp n19.v test.v
+        run: iverilog -g2001 -Wall -o sim.vvp n19.v bench.v
 
       - name: Generate Schematic SVG
         run: |
