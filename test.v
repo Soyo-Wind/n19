@@ -72,10 +72,10 @@ module tb_n19_processor;
         input [7:0]        test_id;
         begin
             if (actual === expected) begin
-                \$display("[PASS] ID=%0d got=0x%08h", test_id, actual);
+                $display("PASS %0d", test_id);
                 pass_cnt = pass_cnt + 1;
             end else begin
-                \$display("[FAIL] ID=%0d got=0x%08h exp=0x%08h", test_id, actual, expected);
+                $display("FAIL %0d", test_id);
                 fail_cnt = fail_cnt + 1;
             end
         end
@@ -126,8 +126,8 @@ module tb_n19_processor;
     integer wait_cycles;
 
     initial begin
-        \$dumpfile("tb_n19_processor.vcd");
-        \$dumpvars(0, tb_n19_processor);
+        $dumpfile("tb_n19_processor.vcd");
+        $dumpvars(0, tb_n19_processor);
 
         rst_n           = 1'b0;
         int_err_raw     = 1'b0;
@@ -171,3 +171,41 @@ module tb_n19_processor;
         check_eq(dbg_ra, 32'h0000_010A, 8'd2);
 
         repeat (4) @(posedge clk_sys);
+        check_eq(dbg_ra, 32'h0000_010A, 8'd3);
+
+        force dut.ra = 32'h0000_0050;
+        @(posedge clk_sys);
+        release dut.ra;
+
+        wait_cycles = 0;
+        while (dut.int_en !== 1'b1 && wait_cycles < 20) begin
+            @(posedge clk_sys);
+            wait_cycles = wait_cycles + 1;
+        end
+        check_eq({{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1, 8'd4);
+
+        @(posedge clk_int);
+        int_err_raw = 1'b1;
+        repeat (2) @(posedge clk_int);
+        int_err_raw = 1'b0;
+
+        wait_cycles = 0;
+        while (saw_int_handler == 0 && wait_cycles < 30) begin
+            @(posedge clk_sys);
+            wait_cycles = wait_cycles + 1;
+        end
+        check_eq(saw_int_handler, 32'd1, 8'd5);
+        check_eq({{(DATA_W-1){1'b0}}, dut.int_en}, 32'd0, 8'd6);
+
+        $display("SUMMARY PASS=%0d FAIL=%0d", pass_cnt, fail_cnt);
+
+        if (fail_cnt > 0) begin
+            $display("SIMULATION_FAILED");
+        end else begin
+            $display("SIMULATION_PASSED");
+        end
+
+        $finish;
+    end
+
+endmodule
