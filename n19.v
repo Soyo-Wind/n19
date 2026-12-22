@@ -28,7 +28,7 @@ module n19_processor #(
 );
 
     // ------------------------------------------------------------------------
-    // Verilog-2001 用 clog2 関数
+    // Verilog-2001 用 clog2
     // ------------------------------------------------------------------------
     function integer clog2;
         input integer value;
@@ -43,8 +43,7 @@ module n19_processor #(
     localparam CAC_IDX_W = clog2(CAC_SIZE);
 
     // ------------------------------------------------------------------------
-    // 1. 命令セット定義（29命令 / 5bit opcode）
-    //    ※ 改変時はここに命令を足し、下の case 文に追加する
+    // 1. 命令セット
     // ------------------------------------------------------------------------
     localparam [4:0]
         OP_ADD      = 5'd0,
@@ -78,12 +77,12 @@ module n19_processor #(
         OP_STI      = 5'd28; // 割り込み許可
 
     // ------------------------------------------------------------------------
-    // 2. 内部レジスタ・メモリ系（ここが原型コアのすべて）
+    // 2. 内部レジスタ・メモリ系
     // ------------------------------------------------------------------------
-    reg [DATA_W-1:0] ra, rb;             // 2レジスタ（基本は ra = instruct(ra, rb)）
+    reg [DATA_W-1:0] ra, rb;             // レジスタ
     reg [ADDR_W-1:0] pc;                 // プログラムカウンタ
-    reg [ADDR_W-1:0] exp_vec;            // 処理ブロックが決める例外ジャンプ先
-    reg              int_en;             // 割り込み許可フラグ（cli/stiで制御）
+    reg [ADDR_W-1:0] exp_vec;            // 例外ジャンプ先
+    reg              int_en;             // 割り込み許可フラグ
 
     // メモリ読み出し用ステートマシン定義
     localparam [1:0]
@@ -164,19 +163,17 @@ module n19_processor #(
             mem_flush <= 1'b0;
 
             case (state)
-                // --- データメモリ読み出し完了 → 次命令アドレスを出力 ---
                 ST_MEM_WAIT: begin
+                    mem_addr <= pc;
+                    state    <= ST_RELOAD;
+                end
+
+                ST_RELOAD: begin
                     if (read_to_b)
                         rb <= mem_rdata;
                     else
                         ra <= mem_rdata;
 
-                    mem_addr <= pc;
-                    state    <= ST_RELOAD;
-                end
-
-                // --- 同期RAMから次命令が出てくるのを待つ ---
-                ST_RELOAD: begin
                     mem_addr <= pc;
                     state    <= ST_FETCH;
                 end
@@ -198,7 +195,7 @@ module n19_processor #(
                         pc <= pc + 1'b1;
 
                         case (op)
-                            // --- 演算・ビット操作（ra = instruct(ra, rb)） ---
+                            // --- 演算・ビット操作 ---
                             OP_ADD:    ra <= ra + rb;
                             OP_SUB:    ra <= ra - rb;
                             OP_MUL:    ra <= ra * rb;
