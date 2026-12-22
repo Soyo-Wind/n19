@@ -182,6 +182,7 @@ module n19_processor #(
                     end
 
                     mem_addr <= pc;
+                    pc       <= pc + 1'b1;
                     state    <= ST_FETCH;
                 end
 
