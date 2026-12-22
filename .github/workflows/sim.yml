@@ -3,6 +3,9 @@ name: Verilog Simulation
 on:
   push:
     branches: [ "main" ]
+    paths:
+      - n19.v
+      - prog.asm
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
