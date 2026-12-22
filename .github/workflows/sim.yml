@@ -10,6 +10,8 @@ on:
 jobs:
   simulate:
     runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/soyo-wind/n19-ci:latest
 
     steps:
       - name: Checkout repository
