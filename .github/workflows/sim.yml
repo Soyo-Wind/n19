@@ -62,3 +62,11 @@ jobs:
             echo "Simulation did not reach SIMULATION_PASSED!"
             exit 1
           fi
+          
+      - name: Upload waveform (VCD)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: simulation-waveform
+          path: tb_n19.vcd
+          if-no-files-found: warn
