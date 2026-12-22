@@ -101,7 +101,14 @@ module tb_n19;
         // int_err_raw = 1'b0;
         // repeat (50) @(posedge clk_sys);
 
-        $display("[TB] Simulation finished.");
+        if (dbg_pc > 0) begin
+            $display("[PASS] PC advanced to 0x%03h (RA=0x%08h, RB=0x%08h)", dbg_pc, dbg_ra, dbg_rb);
+            $display("SIMULATION_PASSED");
+        end else begin
+            $display("[FAIL] PC did not advance! (PC=0x%03h)", dbg_pc);
+            $display("SIMULATION_FAILED");
+        end
+
         $finish;
     end
 
