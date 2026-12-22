@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 module n19_processor #(
-    parameter DATA_W      = 32,   // データ幅（改変ポイント）
+    parameter DATA_W      = 32,   // データ幅
     parameter ADDR_W      = 12,   // メモリ空間（4Kワード）
     parameter STACK_DEPTH = 256,  // 非再帰コールスタック（200〜500段）
     parameter CAC_SIZE    = 64    // 配列キャッシュ（データバッファ最大値）
@@ -87,11 +87,12 @@ module n19_processor #(
     // メモリ読み出し用ステートマシン定義
     localparam [1:0]
         ST_FETCH    = 2'd0, // 命令実行
-        ST_MEM_WAIT = 2'd1, // データメモリ読み出し待ち（1clk）
-        ST_RELOAD   = 2'd2; // 命令フェッチ復帰待ち（1clk）
+        ST_MEM_WAIT = 2'd1, // 同期RAMのアドレス取り込み待ち（1clk）
+        ST_RELOAD   = 2'd2; // データ取り込み・次命令復帰（1clk）
 
     reg [1:0] state;
-    reg       read_to_b; // 0: raへ取り込み, 1: rbへ取り込み
+    reg       read_to_b;   // 0: raへ取り込み, 1: rbへ取り込み
+    reg       mem_read_en; // 1: データ読み出し時のみ ra/rb を更新
 
     // コールスタック（BRAM推論される形）
     reg [DATA_W-1:0] call_stack [0:STACK_DEPTH-1];
@@ -145,54 +146,60 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            ra        <= {DATA_W{1'b0}};
-            rb        <= {DATA_W{1'b0}};
-            pc        <= {ADDR_W{1'b0}};
-            exp_vec   <= {ADDR_W{1'b0}};
-            int_en    <= 1'b0;
-            sp        <= {(SP_W+1){1'b0}};
-            state     <= ST_FETCH;
-            read_to_b <= 1'b0;
-            mem_we    <= 1'b0;
-            mem_flush <= 1'b0;
-            mem_addr  <= {ADDR_W{1'b0}};
-            mem_wdata <= {DATA_W{1'b0}};
+            ra          <= {DATA_W{1'b0}};
+            rb          <= {DATA_W{1'b0}};
+            pc          <= {ADDR_W{1'b0}};
+            exp_vec     <= {ADDR_W{1'b0}};
+            int_en      <= 1'b0;
+            sp          <= {(SP_W+1){1'b0}};
+            state       <= ST_FETCH;
+            read_to_b   <= 1'b0;
+            mem_read_en <= 1'b0;
+            mem_we      <= 1'b0;
+            mem_flush   <= 1'b0;
+            mem_addr    <= {ADDR_W{1'b0}};
+            mem_wdata   <= {DATA_W{1'b0}};
         end else begin
             // 毎サイクルのデフォルト値
             mem_we    <= 1'b0;
             mem_flush <= 1'b0;
 
             case (state)
+                // --- 1clk目: 同期RAMがデータアドレスをサンプリングするのを待つ ---
                 ST_MEM_WAIT: begin
                     mem_addr <= pc;
                     state    <= ST_RELOAD;
                 end
 
+                // --- 2clk目: データ読み出し時のみ ra/rb へ取り込み ---
                 ST_RELOAD: begin
-                    if (read_to_b)
-                        rb <= mem_rdata;
-                    else
-                        ra <= mem_rdata;
+                    if (mem_read_en) begin
+                        if (read_to_b)
+                            rb <= mem_rdata;
+                        else
+                            ra <= mem_rdata;
+                        mem_read_en <= 1'b0;
+                    end
 
-                    mem_addr <= pc + 1'b1;
+                    mem_addr <= pc;
                     state    <= ST_FETCH;
                 end
 
                 // --- 通常実行（ST_FETCH） ---
                 default: begin
-                    mem_addr <= pc;
-
                     // 例外・割り込み処理
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
                             call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, pc};
                             sp             <= sp + 1'b1;
                         end
-                        pc     <= exp_vec;
-                        int_en <= 1'b0;
-                        state    <= ST_MEM_WAIT;
+                        pc          <= exp_vec;
+                        mem_addr    <= exp_vec;
+                        int_en      <= 1'b0;
+                        mem_read_en <= 1'b0; // 割り込み時は ra/rb を書き換えない
+                        state       <= ST_MEM_WAIT;
                     end else begin
-                        pc <= pc + 1'b1;
+                        pc       <= pc + 1'b1;
                         mem_addr <= pc + 1'b1;
 
                         case (op)
@@ -210,8 +217,14 @@ module n19_processor #(
                             OP_XOR:    ra <= ra ^ rb;
 
                             // --- 制御・ジャンプ ---
-                            OP_JMP:    pc <= ra[ADDR_W-1:0];
-                            OP_IF0:    if (ra == {DATA_W{1'b0}}) pc <= rb[ADDR_W-1:0];
+                            OP_JMP: begin
+                                pc       <= ra[ADDR_W-1:0];
+                                mem_addr <= ra[ADDR_W-1:0];
+                            end
+                            OP_IF0: if (ra == {DATA_W{1'b0}}) begin
+                                pc       <= rb[ADDR_W-1:0];
+                                mem_addr <= rb[ADDR_W-1:0];
+                            end
 
                             // --- 割り込み制御 ---
                             OP_SETEXP: exp_vec <= ra[ADDR_W-1:0]; // ジャンプ先は処理ブロックが決定
@@ -236,12 +249,14 @@ module n19_processor #(
                                     call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, (pc + {{(ADDR_W-1){1'b0}}, 1'b1})};
                                     sp             <= sp + 1'b1;
                                 end
-                                pc <= ra[ADDR_W-1:0];
+                                pc       <= ra[ADDR_W-1:0];
+                                mem_addr <= ra[ADDR_W-1:0];
                             end
                             OP_RET: begin
                                 if (sp > {(SP_W+1){1'b0}}) begin
-                                    sp <= sp - 1'b1;
-                                    pc <= call_stack[sp - 1'b1][ADDR_W-1:0];
+                                    sp       <= sp - 1'b1;
+                                    pc       <= call_stack[sp - 1'b1][ADDR_W-1:0];
+                                    mem_addr <= call_stack[sp - 1'b1][ADDR_W-1:0];
                                 end
                             end
                             OP_PUSH: begin
@@ -261,16 +276,18 @@ module n19_processor #(
                                     ra <= call_stack[sp - 1'b1];
                             end
 
-                            // --- メモリ読み出し（1clkウェイト付き） ---
+                            // --- メモリ読み出し（同期RAM用2clkウェイト） ---
                             OP_READMA: begin
-                                mem_addr  <= rb[ADDR_W-1:0];
-                                read_to_b <= 1'b0;
-                                state     <= ST_MEM_WAIT;
+                                mem_addr    <= rb[ADDR_W-1:0];
+                                read_to_b   <= 1'b0;
+                                mem_read_en <= 1'b1;
+                                state       <= ST_MEM_WAIT;
                             end
                             OP_READMB: begin
-                                mem_addr  <= ra[ADDR_W-1:0];
-                                read_to_b <= 1'b1;
-                                state     <= ST_MEM_WAIT;
+                                mem_addr    <= ra[ADDR_W-1:0];
+                                read_to_b   <= 1'b1;
+                                mem_read_en <= 1'b1;
+                                state       <= ST_MEM_WAIT;
                             end
 
                             // --- キャッシュ（配列）読み出し ---
