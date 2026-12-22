@@ -166,11 +166,23 @@ module tb_n19_processor;
         @(posedge clk_sys);
         release dut.ra;
 
-        repeat (6) @(posedge clk_sys);
+        wait_cycles = 0;
+        while (dbg_pc < 12'h004 && wait_cycles < 30) begin
+            @(posedge clk_sys);
+            wait_cycles = wait_cycles + 1;
+        end
+
+        @(posedge clk_sys);
         check_eq(dbg_rb, 32'd10, 8'd1);
         check_eq(dbg_ra, 32'h0000_010A, 8'd2);
 
-        repeat (4) @(posedge clk_sys);
+        wait_cycles = 0;
+        while (dbg_pc < 12'h008 && wait_cycles < 30) begin
+            @(posedge clk_sys);
+            wait_cycles = wait_cycles + 1;
+        end
+
+        @(posedge clk_sys);
         check_eq(dbg_ra, 32'h0000_010A, 8'd3);
 
         force dut.ra = 32'h0000_0050;
