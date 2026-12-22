@@ -278,12 +278,14 @@ module n19_processor #(
 
                             // --- メモリ読み出し（同期RAM用2clkウェイト） ---
                             OP_READMA: begin
+                                pc          <= pc;
                                 mem_addr    <= rb[ADDR_W-1:0];
                                 read_to_b   <= 1'b0;
                                 mem_read_en <= 1'b1;
                                 state       <= ST_MEM_WAIT;
                             end
                             OP_READMB: begin
+                                pc          <= pc;
                                 mem_addr    <= ra[ADDR_W-1:0];
                                 read_to_b   <= 1'b1;
                                 mem_read_en <= 1'b1;
