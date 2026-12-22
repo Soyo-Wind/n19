@@ -84,11 +84,12 @@ module n19_processor #(
     reg [ADDR_W-1:0] exp_vec;            // 例外ジャンプ先
     reg              int_en;             // 割り込み許可フラグ
 
-    // メモリ読み出し用ステートマシン定義
+    // メモリ読み出し・フェッチ用ステートマシン定義
     localparam [1:0]
-        ST_FETCH    = 2'd0, // 命令実行
-        ST_MEM_WAIT = 2'd1, // 同期RAMのアドレス取り込み待ち（1clk）
-        ST_RELOAD   = 2'd2; // データ取り込み・次命令復帰（1clk）
+        ST_FETCH    = 2'd0, // 命令実行（mem_rdata に pc の命令が揃っている状態）
+        ST_MEM_WAIT = 2'd1, // データアドレス取り込み待ち（1clk）
+        ST_RELOAD   = 2'd2, // データ取り込み & 次命令アドレス出力（1clk）
+        ST_IFETCH   = 2'd3; // 次命令が mem_rdata に出てくるのを待つ（1clk）
 
     reg [1:0] state;
     reg       read_to_b;   // 0: raへ取り込み, 1: rbへ取り込み
@@ -142,7 +143,7 @@ module n19_processor #(
     assign int_trigger = int_sync2 & int_en;
 
     // ------------------------------------------------------------------------
-    // 4. 処理ブロック（基本は1サイクル実行 / メモリ読み出し時のみウェイト）
+    // 4. 処理ブロック
     // ------------------------------------------------------------------------
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
@@ -152,7 +153,7 @@ module n19_processor #(
             exp_vec     <= {ADDR_W{1'b0}};
             int_en      <= 1'b0;
             sp          <= {(SP_W+1){1'b0}};
-            state       <= ST_FETCH;
+            state       <= ST_IFETCH; // リセット直後は 0x000 の命令待ちから開始
             read_to_b   <= 1'b0;
             mem_read_en <= 1'b0;
             mem_we      <= 1'b0;
@@ -167,11 +168,11 @@ module n19_processor #(
             case (state)
                 // --- 1clk目: 同期RAMがデータアドレスをサンプリングするのを待つ ---
                 ST_MEM_WAIT: begin
-                    mem_addr <= pc;         // 次命令 (0x003) を同期RAMへ出す
+                    mem_addr <= pc;
                     state    <= ST_RELOAD;
                 end
 
-                // --- 2clk目: データ取り込み ＆ 次命令(0x003)を先読み開始 ---
+                // --- 2clk目: データ読み出し完了（必要なら ra/rb に取り込む） ---
                 ST_RELOAD: begin
                     if (mem_read_en) begin
                         if (read_to_b)
@@ -180,8 +181,13 @@ module n19_processor #(
                             ra <= mem_rdata;
                         mem_read_en <= 1'b0;
                     end
+                    mem_addr <= pc;
+                    state    <= ST_IFETCH;
+                end
 
-                    mem_addr <= pc + 1'b1;  // 次の次 (0x004) を先読み
+                // --- 3clk目: pc の命令が mem_rdata に出てくるのを待つ ---
+                ST_IFETCH: begin
+                    mem_addr <= pc;
                     state    <= ST_FETCH;
                 end
 
@@ -196,18 +202,20 @@ module n19_processor #(
                         pc          <= exp_vec;
                         mem_addr    <= exp_vec;
                         int_en      <= 1'b0;
-                        mem_read_en <= 1'b0; // 割り込み時は ra/rb を書き換えない
-                        state       <= ST_MEM_WAIT;
+                        mem_read_en <= 1'b0;
+                        state       <= ST_IFETCH;
                     end else begin
+                        // 次命令のアドレスをセットして1clk待ちへ（二重実行・読み飛ばしを防止）
                         pc       <= pc + 1'b1;
                         mem_addr <= pc + 1'b1;
+                        state    <= ST_IFETCH;
 
                         case (op)
                             // --- 演算・ビット操作 ---
                             OP_ADD:    ra <= ra + rb;
                             OP_SUB:    ra <= ra - rb;
                             OP_MUL:    ra <= ra * rb;
-                            OP_DIV:    ra <= (rb != {DATA_W{1'b0}}) ? (ra / rb) : {DATA_W{1'b0}}; // ※実機ではマルチサイクル推奨
+                            OP_DIV:    ra <= (rb != {DATA_W{1'b0}}) ? (ra / rb) : {DATA_W{1'b0}};
                             OP_MOD:    ra <= (rb != {DATA_W{1'b0}}) ? (ra % rb) : {DATA_W{1'b0}};
                             OP_LSHIFT: ra <= ra << rb[4:0];
                             OP_RSHIFT: ra <= ra >> rb[4:0];
@@ -227,7 +235,7 @@ module n19_processor #(
                             end
 
                             // --- 割り込み制御 ---
-                            OP_SETEXP: exp_vec <= ra[ADDR_W-1:0]; // ジャンプ先は処理ブロックが決定
+                            OP_SETEXP: exp_vec <= ra[ADDR_W-1:0];
                             OP_CLI:    int_en  <= 1'b0;
                             OP_STI:    int_en  <= 1'b1;
 
@@ -241,7 +249,7 @@ module n19_processor #(
 
                             // --- キャッシュ（配列）操作 ---
                             OP_SETCAC:   cache_arr[rb[CAC_IDX_W-1:0]] <= ra;
-                            OP_FLUSHCAC: ; // キャッシュ整合性フック（必要に応じて実装）
+                            OP_FLUSHCAC: ;
 
                             // --- コールスタック操作 ---
                             OP_CALL: begin
@@ -291,12 +299,8 @@ module n19_processor #(
                             end
 
                             // --- キャッシュ（配列）読み出し ---
-                            OP_READCA: begin
-                                ra <= cache_arr[rb[CAC_IDX_W-1:0]];
-                            end
-                            OP_READCB: begin
-                                rb <= cache_arr[ra[CAC_IDX_W-1:0]];
-                            end
+                            OP_READCA: ra <= cache_arr[rb[CAC_IDX_W-1:0]];
+                            OP_READCB: rb <= cache_arr[ra[CAC_IDX_W-1:0]];
 
                             default: ; // 未定義命令（改変用スロット）
                         endcase
