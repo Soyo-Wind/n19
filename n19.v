@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 
 module n19_processor #(
     parameter DATA_W      = 32,   // データ幅（改変ポイント）
