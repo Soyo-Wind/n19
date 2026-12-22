@@ -175,6 +175,8 @@ module tb_n19_processor;
         @(posedge clk_sys);
         check_eq("READMB_rb", dbg_rb, 32'd10);
         check_eq("ADD_ra",    dbg_ra, 32'h0000_010A);
+        $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
+                 $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
         wait_cycles = 0;
         while (dbg_pc < 12'h008 && wait_cycles < 30) begin
@@ -183,6 +185,8 @@ module tb_n19_processor;
         end
         @(posedge clk_sys);
         check_eq("CACHE_STACK_ra", dbg_ra, 32'h0000_010A);
+        $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
+                 $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
         force dut.ra = 32'h0000_0050;
         @(posedge clk_sys);
@@ -194,6 +198,8 @@ module tb_n19_processor;
             wait_cycles = wait_cycles + 1;
         end
         check_eq("STI_int_en", {{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1);
+        $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
+                 $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
         @(posedge clk_int);
         int_err_raw = 1'b1;
@@ -207,6 +213,8 @@ module tb_n19_processor;
         end
         check_eq(saw_int_handler, 32'd1, 8'd5);
         check_eq({{(DATA_W-1){1'b0}}, dut.int_en}, 32'd0, 8'd6);
+        $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
+                 $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
         $display("SUMMARY PASS=%0d FAIL=%0d", pass_cnt, fail_cnt);
 
