@@ -8,7 +8,7 @@ OPCODES = {
     "CALL": 16,    "RET": 17,     "FLUSHMEM": 18,"FLUSHCAC": 19,
     "POP": 20,     "PUSH": 21,    "CLI": 22,     "READMA": 23,
     "READMB": 24,  "READCA": 25,  "READCB": 26,  "PEAK": 27,
-    "STI": 28,     "HLT": 29,
+    "STI": 28,     "HLT": 29,     "SWAP": 30,
 }
 
 def assemble(source: str) -> list[int]:
