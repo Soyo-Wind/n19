@@ -173,8 +173,8 @@ module tb_n19_processor;
         end
 
         @(posedge clk_sys);
-        check_eq("READMB_rb", dbg_rb, 32'd10);
-        check_eq("ADD_ra",    dbg_ra, 32'h0000_010A);
+        check_eq(dbg_rb, 32'd10, 8'd1);
+        check_eq(dbg_ra, 32'h0000_010A, 8'd2);
         $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
                  $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
@@ -184,7 +184,7 @@ module tb_n19_processor;
             wait_cycles = wait_cycles + 1;
         end
         @(posedge clk_sys);
-        check_eq("CACHE_STACK_ra", dbg_ra, 32'h0000_010A);
+        check_eq(dbg_ra, 32'h0000_010A, 8'd3);
         $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
                  $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
@@ -197,7 +197,7 @@ module tb_n19_processor;
             @(posedge clk_sys);
             wait_cycles = wait_cycles + 1;
         end
-        check_eq("STI_int_en", {{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1);
+        check_eq({{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1, 8'd4);
         $monitor("t=%0t | pc=0x%03h | st=%0d | op=%0d | ra=0x%08h | rb=0x%08h | addr=0x%03h | rdata=0x%08h",
                  $time, dbg_pc, dut.state, dut.op, dbg_ra, dbg_rb, mem_addr, mem_rdata);
 
