@@ -22,7 +22,13 @@ jobs:
 
       - name: Generate Schematic SVG
         run: |
-          yosys -p "read_verilog n19.v; prep -top n19_processor; opt; write_json n19.json"
+          yosys -p "
+            read_verilog n19_processor.v;
+            chparam -set STACK_DEPTH 4 -set CAC_SIZE 4 n19_processor;
+            hierarchy -top n19_processor;
+            proc; opt; memory -nomap; opt_clean;
+            write_json n19.json
+          "
           netlistsvg n19.json -o n19_schematic.svg
 
       - name: Upload Schematic SVG
