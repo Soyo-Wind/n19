@@ -45,7 +45,8 @@ module tb_n19;
         .mem_rdata   (mem_rdata),
         .dbg_ra      (dbg_ra),
         .dbg_rb      (dbg_rb),
-        .dbg_pc      (dbg_pc)
+        .dbg_pc      (dbg_pc),
+        .dbg_halted  (dbg_halted)
     );
 
     reg [DATA_W-1:0] ram [0:MEM_DEPTH-1];
