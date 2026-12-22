@@ -173,17 +173,16 @@ module tb_n19_processor;
         end
 
         @(posedge clk_sys);
-        check_eq(dbg_rb, 32'd10, 8'd1);
-        check_eq(dbg_ra, 32'h0000_010A, 8'd2);
+        check_eq("READMB_rb", dbg_rb, 32'd10);
+        check_eq("ADD_ra",    dbg_ra, 32'h0000_010A);
 
         wait_cycles = 0;
         while (dbg_pc < 12'h008 && wait_cycles < 30) begin
             @(posedge clk_sys);
             wait_cycles = wait_cycles + 1;
         end
-
         @(posedge clk_sys);
-        check_eq(dbg_ra, 32'h0000_010A, 8'd3);
+        check_eq("CACHE_STACK_ra", dbg_ra, 32'h0000_010A);
 
         force dut.ra = 32'h0000_0050;
         @(posedge clk_sys);
@@ -194,7 +193,7 @@ module tb_n19_processor;
             @(posedge clk_sys);
             wait_cycles = wait_cycles + 1;
         end
-        check_eq({{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1, 8'd4);
+        check_eq("STI_int_en", {{(DATA_W-1){1'b0}}, dut.int_en}, 32'd1);
 
         @(posedge clk_int);
         int_err_raw = 1'b1;
