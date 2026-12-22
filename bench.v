@@ -24,6 +24,7 @@ module tb_n19;
     wire [DATA_W-1:0] dbg_ra;
     wire [DATA_W-1:0] dbg_rb;
     wire [ADDR_W-1:0] dbg_pc;
+    wire              dbg_halted;
 
     n19_processor #(
         .DATA_W(DATA_W),
@@ -91,25 +92,25 @@ module tb_n19;
         $monitor("[%0t] PC=0x%03h RA=0x%08h RB=0x%08h | mem_addr=0x%03h mem_rdata=0x%08h we=%b",
                  $time, dbg_pc, dbg_ra, dbg_rb, mem_addr, mem_rdata, mem_we);
 
-        // 一定サイクル実行
-        repeat (200) @(posedge clk_sys);
+        // HLT またはタイムアウトまで実行
+        localparam MAX_CYCLES = 10000;
+        integer cycle_cnt;
+        cycle_cnt = 0;
 
-        // 必要があれば...
-        // @(posedge clk_int);
-        // int_err_raw = 1'b1;
-        // @(posedge clk_int);
-        // int_err_raw = 1'b0;
-        // repeat (50) @(posedge clk_sys);
+        while (!dbg_halted && cycle_cnt < MAX_CYCLES) begin
+            @(posedge clk_sys);
+            cycle_cnt = cycle_cnt + 1;
+        end
 
-        if (dbg_pc > 0) begin
-            $display("[PASS] PC advanced to 0x%03h (RA=0x%08h, RB=0x%08h)", dbg_pc, dbg_ra, dbg_rb);
+        if (dbg_halted) begin
+            $display("[PASS] Halted by HLT at cycle %0d (PC=0x%03h, RA=0x%08h, RB=0x%08h)",
+                     cycle_cnt, dbg_pc, dbg_ra, dbg_rb);
             $display("SIMULATION_PASSED");
         end else begin
-            $display("[FAIL] PC did not advance! (PC=0x%03h)", dbg_pc);
+            $display("[FAIL] Timeout after %0d cycles! (PC=0x%03h)", MAX_CYCLES, dbg_pc);
             $display("SIMULATION_FAILED");
         end
 
         $finish;
     end
-
 endmodule
