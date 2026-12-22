@@ -1,0 +1,35 @@
+name: Verilog Simulation
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch: # GitHubの画面から手動実行も可能にする
+
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Icarus Verilog
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog
+
+      - name: Compile Verilog
+        run: iverilog -g2001 -Wall -o sim.vvp n19_processor.v tb_n19_processor.v
+
+      - name: Run Simulation
+        run: vvp sim.vvp
+
+      - name: Upload waveform (VCD)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: simulation-waveform
+          path: tb_n19_processor.vcd
+          if-no-files-found: warn
