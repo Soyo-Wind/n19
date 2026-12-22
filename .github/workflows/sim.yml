@@ -17,18 +17,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Install Icarus Verilog
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y iverilog
-
       - name: Compile Verilog
         run: iverilog -g2001 -Wall -o sim.vvp n19.v test.v
 
       - name: Generate Schematic SVG
         run: |
-          sudo apt-get install -y yosys nodejs npm
-          sudo npm install -g netlistsvg
           yosys -p "read_verilog n19.v; prep -top n19_processor; opt; write_json n19.json"
           netlistsvg n19.json -o n19_schematic.svg
 
