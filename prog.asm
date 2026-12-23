@@ -72,34 +72,39 @@ loop:
 ; FizzBuzz / Fizz / Buzz 出力ラベル
 ; ============================================================================
 label_fb:
+    LITERAL 0xF122B022
+    PUSH                ; 書き込む値を退避
     LITERAL 0x111
     SWAP
     READMA              ; ra = V_OUT
     SWAP                ; rb = V_OUT
-    LITERAL 0xF122B022
+    POP                 ; ra = 0xF122B022
     SETMEM
     LITERAL next_i
     JMP
 
 label_f:
+    LITERAL 0x0000F122
+    PUSH
     LITERAL 0x111
     SWAP
     READMA              ; ra = V_OUT
     SWAP                ; rb = V_OUT
-    LITERAL 0x0000F122
+    POP                 ; ra = 0x0000F122
     SETMEM
     LITERAL next_i
     JMP
 
 label_b:
+    LITERAL 0x0000B022
+    PUSH
     LITERAL 0x111
     SWAP
     READMA              ; ra = V_OUT
     SWAP                ; rb = V_OUT
-    LITERAL 0x0000B022
+    POP                 ; ra = 0x0000B022
     SETMEM
     ; そのまま next_i へフォールスルー
-
 ; ============================================================================
 ; ループ更新 
 ; ============================================================================
