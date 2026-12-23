@@ -16,12 +16,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-
+      
       - name: Yosys
         run: |
-          yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -nowidelut -json n19.json; stat" 2>&1 |
-          tee stat.log |
-          awk '/3\. Printing statistics\./{flag=1} flag' || true
+          yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -nowidelut -json n19.json; stat" > stat.log 2>&1
+          awk '/Printing statistics\./{flag=1} flag' stat.log
 
       - name: nextpnr
         run: |
