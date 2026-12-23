@@ -57,6 +57,17 @@ def assemble(source: str) -> list[int]:
 
         if cmd == ".ORG":
             pc = int(tokens[1], 0)
+        elif cmd == "LITERAL":
+            val = int(tokens[1], 0)  # 10進数(15)も16進数(0xF122B022)もOK
+            # 方式A（小さい数向け）か方式B（32bitフル対応）を自動選択
+            if 0 <= val <= 31:
+                expanded = expand_literal_shift_add(val)
+            else:
+                expanded = expand_literal_pool(val)
+
+            for eop in expanded:
+                emit_opcode(eop)
+            continue
         else:
             lines.append((pc, cmd, tokens[1:]))
             pc += 1
