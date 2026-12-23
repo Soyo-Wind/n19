@@ -17,11 +17,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate Stats
+      - name: Yosys
         run: |
-          yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -json n19.json; stat" | tee stat.log | 
-          grep -A 25 "Printing statistics." | grep -E "Number of cells:|LUT4|TRELLIS_FF|DP16KD|MULT18X18D|TRELLIS_RAM" || true
-          nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json 2>&1 | grep -E "Max frequency|ERROR|Warning" || true
+          yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -json n19.json; stat" |
+          tee stat.log | 
+          grep -A 25 "Printing statistics." |
+          grep -E "Number of cells:|LUT4|TRELLIS_FF|DP16KD|MULT18X18D|TRELLIS_RAM" || true
+      - name: nextpnr
+        run: |
+          nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json 2>&1 |
+          grep -E "Max frequency|ERROR|Warning" || true
 
       - name: Upload Reports
         if: always()
