@@ -1,29 +1,28 @@
 ; ============================================================================
-; fib.asm - フィボナッチ数列 (20項)
-; 出力先: mem[0x200 .. 0x213]
-;   c0 = F(n-2) = 0
-;   c1 = F(n-1) = 1
-;   c2 = next
-;   c3 = out (0x200..)
-;   c4 = i (0..20)
-;   c5 = 20 (終了値)
+; call_bench.asm - 再帰呼び出しで 1..10 の合計を計算
+; 出力先: mem[0x200] = 55 (0x00000037)
+;   c0 = 引数 n / 戻り値
+;   c1 = 0 (ゼロ比較用)
+;   c2 = 作業用
+;   c3 = 1 (減算用)
 ; ============================================================================
 
-    LDI c0, 0
-    LDI c1, 1
-    LDI c3, 0x200
-    LDI c4, 0
-    LDI c5, 20
-
-loop:
-    ST   [c3], c0       ; mem[out] = F(n)
-    ADD  c2, c0, c1     ; next = c0 + c1
-    MOV  c0, c1         ; c0 = c1
-    MOV  c1, c2         ; c1 = next
-    INC  c3             ; out++
-    INC  c4             ; i++
-    IFEQ c4, c5, done   ; i == 20 なら終了
-    JMP  loop
-
-done:
+    LDI c0, 10
+    LDI c1, 0
+    LDI c3, 1
+    CALL sum_rec
+    ST_ABS c0, [0x200]  ; 結果を mem[0x200] に保存
     HLT
+
+sum_rec:
+    IFEQ c0, c1, base   ; if (n == 0) return 0
+    PUSH c0             ; 現在の n をスタックに退避
+    SUB  c0, c0, c3     ; n = n - 1
+    CALL sum_rec        ; sum_rec(n - 1) -> c0 に戻る
+    POP  c2             ; 退避しておいた n を c2 に復帰
+    ADD  c0, c0, c2     ; c0 = sum(n-1) + n
+    RET
+
+base:
+    LDI  c0, 0
+    RET
