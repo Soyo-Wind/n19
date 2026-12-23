@@ -175,6 +175,14 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     // 4. 処理ブロック
     // ------------------------------------------------------------------------
+    
+    // 除算・剰余 共通化（OP_DIV / OP_MOD で 1つの回路を使い回す）
+    wire [DATA_W-1:0] div_a = cache_arr[srcA];
+    wire [DATA_W-1:0] div_b = cache_arr[srcB];
+    wire              div_zero = (div_b == {DATA_W{1'b0}});
+    wire [DATA_W-1:0] div_q = div_zero ? {DATA_W{1'b0}} : (div_a / div_b);
+    wire [DATA_W-1:0] div_r = div_zero ? {DATA_W{1'b0}} : (div_a % div_b);
+    
     integer i;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
@@ -269,8 +277,8 @@ module n19_processor #(
                             OP_ADD:    cache_arr[dst] <= cache_arr[srcA] + cache_arr[srcB];
                             OP_SUB:    cache_arr[dst] <= cache_arr[srcA] - cache_arr[srcB];
                             OP_MUL:    cache_arr[dst] <= cache_arr[srcA] * cache_arr[srcB];
-                            OP_DIV:    cache_arr[dst] <= (cache_arr[srcB] != 0) ? (cache_arr[srcA] / cache_arr[srcB]) : 0;
-                            OP_MOD:    cache_arr[dst] <= (cache_arr[srcB] != 0) ? (cache_arr[srcA] % cache_arr[srcB]) : 0;
+                            OP_DIV:    cache_arr[dst] <= div_q;
+                            OP_MOD:    cache_arr[dst] <= div_r;
                             OP_LSHIFT: cache_arr[dst] <= cache_arr[srcA] << cache_arr[srcB][4:0];
                             OP_RSHIFT: cache_arr[dst] <= cache_arr[srcA] >> cache_arr[srcB][4:0];
                             OP_AND:    cache_arr[dst] <= cache_arr[srcA] & cache_arr[srcB];
