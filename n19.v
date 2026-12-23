@@ -101,7 +101,8 @@ module n19_processor #(
         ST_LD_WAIT  = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
         ST_LD_CAP   = 3'd3, // data_rdata を cache_arr に取り込む
         ST_STK_WAIT = 3'd4, // stk_raddr が BRAM にサンプリングされるのを待つ
-        ST_STK_CAP  = 3'd5; // stk_rdata を取り込む
+        ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
+        ST_DIV      = 3'd6; // 除算・剰余（マルチサイクル 32clk）
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
@@ -109,7 +110,7 @@ module n19_processor #(
         STK_OP_PEAK = 2'd2;
 
     reg [2:0] state;
-    reg [4:0] load_dst;    // メモリ / スタック読み出し結果を書き込むキャッシュ番号
+    reg [4:0] load_dst;    // メモリ / スタック / 除算結果を書き込むキャッシュ番号
     reg [1:0] stk_op;      // スタック読み出し元の命令種別
 
     // コールスタック（BRAM 推論用: 同期ライト / 同期リード）
@@ -131,6 +132,17 @@ module n19_processor #(
 
     // キャッシュ配列（レジスタ廃止のためこれが唯一の作業領域）
     reg [DATA_W-1:0] cache_arr [0:CAC_SIZE-1];
+
+    // マルチサイクル除算・剰余用レジスタ（DIV / MOD 共通）
+    reg [5:0]        div_cnt;
+    reg [DATA_W-1:0] div_rem;
+    reg [DATA_W-1:0] div_quot;
+    reg [DATA_W-1:0] div_divisor;
+    reg              div_is_mod;
+
+    // 1ステップ分のシフト＆減算（32bit減算器 1個のみ）
+    wire [DATA_W-1:0] div_rem_next = {div_rem[DATA_W-2:0], div_quot[DATA_W-1]};
+    wire [DATA_W:0]   div_sub      = {1'b0, div_rem_next} - {1'b0, div_divisor};
 
     // 命令デコード（ポートAから）
     wire [DATA_W-1:0] instr = instr_rdata;
@@ -175,36 +187,33 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     // 4. 処理ブロック
     // ------------------------------------------------------------------------
-    
-    // 除算・剰余 共通化（OP_DIV / OP_MOD で 1つの回路を使い回す）
-    wire [DATA_W-1:0] div_a = cache_arr[srcA];
-    wire [DATA_W-1:0] div_b = cache_arr[srcB];
-    wire              div_zero = (div_b == {DATA_W{1'b0}});
-    wire [DATA_W-1:0] div_q = div_zero ? {DATA_W{1'b0}} : (div_a / div_b);
-    wire [DATA_W-1:0] div_r = div_zero ? {DATA_W{1'b0}} : (div_a % div_b);
-    
     integer i;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
             for (i = 0; i < CAC_SIZE; i = i + 1)
                 cache_arr[i] <= {DATA_W{1'b0}};
-            pc         <= {ADDR_W{1'b0}};
-            exp_vec    <= {ADDR_W{1'b0}};
-            halted     <= 1'b0;
-            int_en     <= 1'b0;
-            sp         <= {(SP_W+1){1'b0}};
-            state      <= ST_IFETCH;
-            load_dst   <= 5'd0;
-            stk_op     <= STK_OP_POP;
-            stk_we     <= 1'b0;
-            stk_waddr  <= {SP_W{1'b0}};
-            stk_wdata  <= {DATA_W{1'b0}};
-            stk_raddr  <= {SP_W{1'b0}};
-            instr_addr <= {ADDR_W{1'b0}};
-            data_addr  <= {ADDR_W{1'b0}};
-            data_wdata <= {DATA_W{1'b0}};
-            data_we    <= 1'b0;
-            mem_flush  <= 1'b0;
+            pc          <= {ADDR_W{1'b0}};
+            exp_vec     <= {ADDR_W{1'b0}};
+            halted      <= 1'b0;
+            int_en      <= 1'b0;
+            sp          <= {(SP_W+1){1'b0}};
+            state       <= ST_IFETCH;
+            load_dst    <= 5'd0;
+            stk_op      <= STK_OP_POP;
+            stk_we      <= 1'b0;
+            stk_waddr   <= {SP_W{1'b0}};
+            stk_wdata   <= {DATA_W{1'b0}};
+            stk_raddr   <= {SP_W{1'b0}};
+            div_cnt     <= 6'd0;
+            div_rem     <= {DATA_W{1'b0}};
+            div_quot    <= {DATA_W{1'b0}};
+            div_divisor <= {DATA_W{1'b0}};
+            div_is_mod  <= 1'b0;
+            instr_addr  <= {ADDR_W{1'b0}};
+            data_addr   <= {ADDR_W{1'b0}};
+            data_wdata  <= {DATA_W{1'b0}};
+            data_we     <= 1'b0;
+            mem_flush   <= 1'b0;
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -254,6 +263,24 @@ module n19_processor #(
                     endcase
                 end
 
+                // --- 除算・剰余（DIV / MOD 共通: 32クロック） ---
+                ST_DIV: begin
+                    if (div_cnt == 6'd0) begin
+                        cache_arr[load_dst] <= div_is_mod ? div_rem : div_quot;
+                        instr_addr          <= pc + 1'b1;
+                        state               <= ST_FETCH;
+                    end else begin
+                        div_cnt <= div_cnt - 6'd1;
+                        if (!div_sub[DATA_W]) begin
+                            div_rem  <= div_sub[DATA_W-1:0];
+                            div_quot <= {div_quot[DATA_W-2:0], 1'b1};
+                        end else begin
+                            div_rem  <= div_rem_next;
+                            div_quot <= {div_quot[DATA_W-2:0], 1'b0};
+                        end
+                    end
+                end
+
                 // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
                 default: begin
                     if (int_trigger) begin
@@ -277,8 +304,20 @@ module n19_processor #(
                             OP_ADD:    cache_arr[dst] <= cache_arr[srcA] + cache_arr[srcB];
                             OP_SUB:    cache_arr[dst] <= cache_arr[srcA] - cache_arr[srcB];
                             OP_MUL:    cache_arr[dst] <= cache_arr[srcA] * cache_arr[srcB];
-                            OP_DIV:    cache_arr[dst] <= div_q;
-                            OP_MOD:    cache_arr[dst] <= div_r;
+                            OP_DIV, OP_MOD: begin
+                                load_dst   <= dst;
+                                div_is_mod <= (op == OP_MOD);
+                                if (cache_arr[srcB] == {DATA_W{1'b0}}) begin
+                                    cache_arr[dst] <= {DATA_W{1'b0}};
+                                end else begin
+                                    div_rem     <= {DATA_W{1'b0}};
+                                    div_quot    <= cache_arr[srcA];
+                                    div_divisor <= cache_arr[srcB];
+                                    div_cnt     <= 6'd32;
+                                    instr_addr  <= pc + 1'b1;
+                                    state       <= ST_DIV;
+                                end
+                            end
                             OP_LSHIFT: cache_arr[dst] <= cache_arr[srcA] << cache_arr[srcB][4:0];
                             OP_RSHIFT: cache_arr[dst] <= cache_arr[srcA] >> cache_arr[srcB][4:0];
                             OP_AND:    cache_arr[dst] <= cache_arr[srcA] & cache_arr[srcB];
