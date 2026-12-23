@@ -31,14 +31,6 @@ jobs:
           test -s prog.hex || { echo "prog.hex was not generated or is empty!"; exit 1; }
           echo "Generated prog.hex ($(wc -l < prog.hex) words)"
 
-      - name: Upload Assembled Hex
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: assembled-hex
-          path: prog.hex
-          if-no-files-found: warn
-
       - name: Compile Verilog
         run: iverilog -g2001 -Wall -o sim.vvp n19.v bench.v
 
@@ -54,10 +46,13 @@ jobs:
             exit 1
           fi
           
-      - name: Upload waveform (VCD)
+      - name: Upload
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: simulation-waveform
-          path: tb_n19.vcd
+          name: result
+          path: |
+            prog.hex
+            tb_n19.vcd
+            sim.log
           if-no-files-found: warn
