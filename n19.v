@@ -279,9 +279,13 @@ module n19_processor #(
                     endcase
                 end
 
-                // --- 除算・剰余（DIV / MOD 共通: 32クロック） ---
+                // --- 除算・剰余（DIV / MOD 共通: 32クロック、0除算判定もここで実行） ---
                 ST_DIV: begin
-                    if (div_cnt == 6'd0) begin
+                    if (div_divisor == {DATA_W{1'b0}}) begin
+                        cache_arr[load_dst] <= {DATA_W{1'b0}};
+                        instr_addr          <= pc + 1'b1;
+                        state               <= ST_FETCH;
+                    end else if (div_cnt == 6'd0) begin
                         cache_arr[load_dst] <= div_is_mod ? div_rem : div_quot;
                         instr_addr          <= pc + 1'b1;
                         state               <= ST_FETCH;
@@ -341,18 +345,14 @@ module n19_processor #(
                                 state      <= ST_MUL;
                             end
                             OP_DIV, OP_MOD: begin
-                                load_dst   <= dst;
-                                div_is_mod <= (op == OP_MOD);
-                                if (reg_b == {DATA_W{1'b0}}) begin
-                                    cache_arr[dst] <= {DATA_W{1'b0}};
-                                end else begin
-                                    div_rem     <= {DATA_W{1'b0}};
-                                    div_quot    <= reg_a;
-                                    div_divisor <= reg_b;
-                                    div_cnt     <= 6'd32;
-                                    instr_addr  <= pc + 1'b1;
-                                    state       <= ST_DIV;
-                                end
+                                load_dst    <= dst;
+                                div_is_mod  <= (op == OP_MOD);
+                                div_rem     <= {DATA_W{1'b0}};
+                                div_quot    <= reg_a;
+                                div_divisor <= reg_b;
+                                div_cnt     <= 6'd32;
+                                instr_addr  <= pc + 1'b1;
+                                state       <= ST_DIV;
                             end
                             OP_LSHIFT: cache_arr[dst] <= reg_a << reg_b[4:0];
                             OP_RSHIFT: cache_arr[dst] <= reg_a >> reg_b[4:0];
