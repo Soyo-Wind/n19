@@ -197,11 +197,8 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     // 4. 処理ブロック
     // ------------------------------------------------------------------------
-    integer i;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            for (i = 0; i < CAC_SIZE; i = i + 1)
-                cache_arr[i] <= {DATA_W{1'b0}};
             pc          <= {ADDR_W{1'b0}};
             exp_vec     <= {ADDR_W{1'b0}};
             halted      <= 1'b0;
