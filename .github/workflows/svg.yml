@@ -1,4 +1,4 @@
-name: Verilog Simulation
+name: Generate Schematic
 
 on:
   push:
