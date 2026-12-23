@@ -175,21 +175,21 @@ module n19_processor #(
             case (state)
                 // --- 1clk目: 同期RAMがデータアドレスをサンプリング ---
                 ST_MEM_WAIT: begin
-                    mem_addr <= pc;
+                    mem_addr <= pc;         // 次のクロックで ram[pc] を読ませる
                     state    <= ST_RELOAD;
                 end
 
-                // --- 2clk目: データ読み出し結果を cache_arr[load_dst] へ ---
+                // --- 2clk目: データ読み出し完了（必要なら cache_arr へ） ---
                 ST_RELOAD: begin
                     if (mem_read_en) begin
                         cache_arr[load_dst] <= mem_rdata;
                         mem_read_en         <= 1'b0;
                     end
-                    mem_addr <= pc;
+                    mem_addr <= pc;         // 念のためもう一度 pc を出す
                     state    <= ST_IFETCH;
                 end
 
-                // --- 3clk目: ram[pc] が mem_rdata に出るのを待ちつつ、ram[pc+1] を先読み開始 ---
+                // --- 3clk目: ram[pc] が mem_rdata に出るのを待ちつつ、pc+1 を先読み ---
                 ST_IFETCH: begin
                     mem_addr <= pc + 1'b1;
                     state    <= ST_FETCH;
@@ -208,7 +208,6 @@ module n19_processor #(
                         mem_read_en <= 1'b0;
                         state       <= ST_IFETCH;
                     end else begin
-                        // デフォルト: 1clk連続実行 (ram[pc+1] は既に先読み中なので pc+2 を出す)
                         pc       <= pc + 1'b1;
                         mem_addr <= pc + 2'd2;
                         state    <= ST_FETCH;
