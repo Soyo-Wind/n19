@@ -56,7 +56,7 @@ jobs:
 
       - name: Run Simulation & Check Result
         run: |
-          vvp sim.vvp | tee sim.log
+          vvp sim.vvp | tee sim.log | grep -E "MEM_WRITE|PASS|FAIL|SIMULATION"
           if grep -q "\[FAIL\]" sim.log || grep -q "SIMULATION_FAILED" sim.log; then
             echo "Testbench reported failures!"
             exit 1
