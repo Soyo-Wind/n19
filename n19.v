@@ -104,7 +104,7 @@ module n19_processor #(
         ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
         ST_DIV      = 3'd6, // 除算・剰余（マルチサイクル 32clk）
         ST_SWAP     = 3'd7, // SWAP 2クロック目（srcA へ書き戻し）
-        ST_MUL      = 4'd8; // MUL 2クロック目（部分積を計算＆ラッチ）
+        ST_MUL      = 4'd8, // MUL 2クロック目（部分積を計算＆ラッチ）
         ST_MUL_ADD  = 4'd9; // MUL 3クロック目（部分積を加算＆書き戻し）
 
     localparam [1:0]
