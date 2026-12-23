@@ -1,4 +1,4 @@
-name: Generate Schematic
+name: Generate Stats
 
 on:
   push:
