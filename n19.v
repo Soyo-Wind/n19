@@ -157,6 +157,11 @@ module n19_processor #(
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
 
+    // cache_arr 読み出し共通ワイヤー（読み出しポートの整理・MUX共有用）
+    wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
+    wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
+    wire [DATA_W-1:0] reg_dst = cache_arr[dst];
+
     // bench.v 互換モニタ（c0, c1 の値を出す）
     assign dbg_ra     = cache_arr[0];
     assign dbg_rb     = cache_arr[1];
@@ -315,35 +320,35 @@ module n19_processor #(
 
                         case (op)
                             // --- 演算・ビット操作 (1clk) ---
-                            OP_ADD:    cache_arr[dst] <= cache_arr[srcA] + cache_arr[srcB];
-                            OP_SUB:    cache_arr[dst] <= cache_arr[srcA] - cache_arr[srcB];
-                            OP_MUL:    cache_arr[dst] <= cache_arr[srcA] * cache_arr[srcB];
+                            OP_ADD:    cache_arr[dst] <= reg_a + reg_b;
+                            OP_SUB:    cache_arr[dst] <= reg_a - reg_b;
+                            OP_MUL:    cache_arr[dst] <= reg_a * reg_b;
                             OP_DIV, OP_MOD: begin
                                 load_dst   <= dst;
                                 div_is_mod <= (op == OP_MOD);
-                                if (cache_arr[srcB] == {DATA_W{1'b0}}) begin
+                                if (reg_b == {DATA_W{1'b0}}) begin
                                     cache_arr[dst] <= {DATA_W{1'b0}};
                                 end else begin
                                     div_rem     <= {DATA_W{1'b0}};
-                                    div_quot    <= cache_arr[srcA];
-                                    div_divisor <= cache_arr[srcB];
+                                    div_quot    <= reg_a;
+                                    div_divisor <= reg_b;
                                     div_cnt     <= 6'd32;
                                     instr_addr  <= pc + 1'b1;
                                     state       <= ST_DIV;
                                 end
                             end
-                            OP_LSHIFT: cache_arr[dst] <= cache_arr[srcA] << cache_arr[srcB][4:0];
-                            OP_RSHIFT: cache_arr[dst] <= cache_arr[srcA] >> cache_arr[srcB][4:0];
-                            OP_AND:    cache_arr[dst] <= cache_arr[srcA] & cache_arr[srcB];
-                            OP_OR:     cache_arr[dst] <= cache_arr[srcA] | cache_arr[srcB];
-                            OP_NOT:    cache_arr[dst] <= ~cache_arr[srcA];
-                            OP_XOR:    cache_arr[dst] <= cache_arr[srcA] ^ cache_arr[srcB];
-                            OP_INC:    cache_arr[dst] <= cache_arr[dst] + 32'd1;
-                            OP_MOV:    cache_arr[dst] <= cache_arr[srcA];
+                            OP_LSHIFT: cache_arr[dst] <= reg_a << reg_b[4:0];
+                            OP_RSHIFT: cache_arr[dst] <= reg_a >> reg_b[4:0];
+                            OP_AND:    cache_arr[dst] <= reg_a & reg_b;
+                            OP_OR:     cache_arr[dst] <= reg_a | reg_b;
+                            OP_NOT:    cache_arr[dst] <= ~reg_a;
+                            OP_XOR:    cache_arr[dst] <= reg_a ^ reg_b;
+                            OP_INC:    cache_arr[dst] <= reg_dst + 32'd1;
+                            OP_MOV:    cache_arr[dst] <= reg_a;
                             OP_SWAP: begin
-                                cache_arr[dst] <= cache_arr[srcA];
+                                cache_arr[dst] <= reg_a;
                                 swap_dst       <= srcA;
-                                swap_data      <= cache_arr[dst];
+                                swap_data      <= reg_dst;
                                 instr_addr     <= pc + 1'b1;
                                 state          <= ST_SWAP;
                             end
@@ -355,7 +360,7 @@ module n19_processor #(
                                 instr_addr <= imm17[ADDR_W-1:0];
                                 state      <= ST_IFETCH;
                             end
-                            OP_IFEQ: if (cache_arr[dst] == cache_arr[srcA]) begin
+                            OP_IFEQ: if (reg_dst == reg_a) begin
                                 pc         <= imm17[ADDR_W-1:0];
                                 instr_addr <= imm17[ADDR_W-1:0];
                                 state      <= ST_IFETCH;
@@ -373,13 +378,13 @@ module n19_processor #(
 
                             // --- メモリ書き込み (1clk: ポートBに投げっぱなし、裏で命令フェッチ継続) ---
                             OP_ST: begin
-                                data_addr  <= cache_arr[dst][ADDR_W-1:0];
-                                data_wdata <= cache_arr[srcA];
+                                data_addr  <= reg_dst[ADDR_W-1:0];
+                                data_wdata <= reg_a;
                                 data_we    <= 1'b1;
                             end
                             OP_ST_ABS: begin
                                 data_addr  <= imm17[ADDR_W-1:0];
-                                data_wdata <= cache_arr[dst];
+                                data_wdata <= reg_dst;
                                 data_we    <= 1'b1;
                             end
                             OP_FLUSHMEM: mem_flush <= 1'b1;
@@ -393,7 +398,7 @@ module n19_processor #(
                                 state      <= ST_LD_WAIT;
                             end
                             OP_LD_IND: begin
-                                data_addr  <= cache_arr[srcA][ADDR_W-1:0];
+                                data_addr  <= reg_a[ADDR_W-1:0];
                                 load_dst   <= dst;
                                 instr_addr <= pc + 1'b1;
                                 state      <= ST_LD_WAIT;
@@ -424,7 +429,7 @@ module n19_processor #(
                                 if (sp < STACK_DEPTH) begin
                                     stk_we    <= 1'b1;
                                     stk_waddr <= sp[SP_W-1:0];
-                                    stk_wdata <= cache_arr[dst];
+                                    stk_wdata <= reg_dst;
                                     sp        <= sp + 1'b1;
                                 end
                             end
