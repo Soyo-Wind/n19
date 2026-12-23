@@ -95,10 +95,10 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
-    localparam [1:0]
-        ST_FETCH   = 2'd0, // 通常実行（ALU 1clk / ST 1clk / LD 2clk / 分岐 2clk）
-        ST_LD_WAIT = 2'd1, // LD / LD_IND の結果待ち（1clk）
-        ST_IFETCH  = 2'd2; // リセット直後・分岐直後の命令待ち（1clk）
+    localparam ST_IFETCH  = 3'd0, // 分岐直後・リセット直後の1clk待ち
+               ST_FETCH   = 3'd1, // 通常実行
+               ST_LD_WAIT = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
+               ST_LD_CAP  = 3'd3; // data_rdata を cache_arr に取り込む
 
     reg [1:0] state;
     reg [4:0] load_dst;    // メモリ読み出し結果を書き込むキャッシュ番号
@@ -181,11 +181,16 @@ module n19_processor #(
                     state      <= ST_FETCH;
                 end
 
-                // --- LD / LD_IND の結果待ち: ポートBのデータを受け取りつつ先読み再開 ---
+                // --- LD / LD_IND: data_addr が RAM に届くのを待つ ---
                 ST_LD_WAIT: begin
-                    cache_arr[load_dst] <= data_rdata;
-                    instr_addr          <= pc + 1'b1;
-                    state               <= ST_FETCH;
+                    state               <= ST_CAP;
+                end
+
+                // --- LD / LD_IND: data_rdata が揃ったので取り込んで先読み再開 ---
+                ST_LD_CAP: begin
+                    cache_arr[ld_dst] <= data_rdata;
+                    instr_addr        <= pc + 1'b1;
+                    state             <= ST_FETCH;
                 end
 
                 // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
