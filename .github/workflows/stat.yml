@@ -27,6 +27,17 @@ jobs:
           nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json 2>&1 |
           grep -E "Max frequency|ERROR|Warning" || true
 
+      - name: detect critical
+        run: |
+          python3 -c '
+          import json
+          r = json.load(open("report.json"))
+          for p in r.get("critical_paths", [])[:1]:
+              print(f"from: {p[\"from\"]} -> to: {p[\"to\"]} (total: {sum(s[\"delay\"] for s in p[\"path\"]):.2f} ns)")
+              for s in p["path"][:15]:
+                  print(" ", s.get("type"), s.get("net"), s.get("delay"))
+          '
+
       - name: Upload Reports
         if: always()
         uses: actions/upload-artifact@v7
