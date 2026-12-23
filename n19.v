@@ -95,18 +95,39 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
+    localparam [2:0]
+        ST_IFETCH   = 3'd0, // 分岐直後・リセット直後の1clk待ち
+        ST_FETCH    = 3'd1, // 通常実行
+        ST_LD_WAIT  = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
+        ST_LD_CAP   = 3'd3, // data_rdata を cache_arr に取り込む
+        ST_STK_WAIT = 3'd4, // stk_raddr が BRAM にサンプリングされるのを待つ
+        ST_STK_CAP  = 3'd5; // stk_rdata を取り込む
+
     localparam [1:0]
-        ST_IFETCH  = 2'd0, // 分岐直後・リセット直後の1clk待ち
-        ST_FETCH   = 2'd1, // 通常実行
-        ST_LD_WAIT = 2'd2, // data_addr が RAM にサンプリングされるのを待つ
-        ST_LD_CAP  = 2'd3; // data_rdata を cache_arr に取り込む
+        STK_OP_POP  = 2'd0,
+        STK_OP_RET  = 2'd1,
+        STK_OP_PEAK = 2'd2;
 
-    reg [1:0] state;
-    reg [4:0] load_dst;    // メモリ読み出し結果を書き込むキャッシュ番号
+    reg [2:0] state;
+    reg [4:0] load_dst;    // メモリ / スタック読み出し結果を書き込むキャッシュ番号
+    reg [1:0] stk_op;      // スタック読み出し元の命令種別
 
-    // コールスタック
+    // コールスタック（BRAM 推論用: 同期ライト / 同期リード）
+    (* ram_style = "block" *)
     reg [DATA_W-1:0] call_stack [0:STACK_DEPTH-1];
     reg [SP_W:0]     sp;
+
+    reg              stk_we;
+    reg [SP_W-1:0]   stk_waddr;
+    reg [DATA_W-1:0] stk_wdata;
+    reg [SP_W-1:0]   stk_raddr;
+    reg [DATA_W-1:0] stk_rdata;
+
+    always @(posedge clk_sys) begin
+        if (stk_we)
+            call_stack[stk_waddr] <= stk_wdata;
+        stk_rdata <= call_stack[stk_raddr];
+    end
 
     // キャッシュ配列（レジスタ廃止のためこれが唯一の作業領域）
     reg [DATA_W-1:0] cache_arr [0:CAC_SIZE-1];
@@ -166,6 +187,11 @@ module n19_processor #(
             sp         <= {(SP_W+1){1'b0}};
             state      <= ST_IFETCH;
             load_dst   <= 5'd0;
+            stk_op     <= STK_OP_POP;
+            stk_we     <= 1'b0;
+            stk_waddr  <= {SP_W{1'b0}};
+            stk_wdata  <= {DATA_W{1'b0}};
+            stk_raddr  <= {SP_W{1'b0}};
             instr_addr <= {ADDR_W{1'b0}};
             data_addr  <= {ADDR_W{1'b0}};
             data_wdata <= {DATA_W{1'b0}};
@@ -174,6 +200,7 @@ module n19_processor #(
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
+            stk_we    <= 1'b0;
 
             case (state)
                 // --- リセット直後・分岐直後: ポートAの命令出力を1clk待ちつつ次命令を先読み ---
@@ -194,12 +221,39 @@ module n19_processor #(
                     state               <= ST_FETCH;
                 end
 
+                // --- call_stack (BRAM): stk_raddr が BRAM に届くのを待つ ---
+                ST_STK_WAIT: begin
+                    state <= ST_STK_CAP;
+                end
+
+                // --- call_stack (BRAM): stk_rdata が揃ったので反映 ---
+                ST_STK_CAP: begin
+                    case (stk_op)
+                        STK_OP_POP, STK_OP_PEAK: begin
+                            cache_arr[load_dst] <= stk_rdata;
+                            instr_addr          <= pc + 1'b1;
+                            state               <= ST_FETCH;
+                        end
+                        STK_OP_RET: begin
+                            pc         <= stk_rdata[ADDR_W-1:0];
+                            instr_addr <= stk_rdata[ADDR_W-1:0];
+                            state      <= ST_IFETCH;
+                        end
+                        default: begin
+                            instr_addr <= pc + 1'b1;
+                            state      <= ST_FETCH;
+                        end
+                    endcase
+                end
+
                 // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
                 default: begin
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
-                            call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, pc};
-                            sp             <= sp + 1'b1;
+                            stk_we    <= 1'b1;
+                            stk_waddr <= sp[SP_W-1:0];
+                            stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
+                            sp        <= sp + 1'b1;
                         end
                         pc         <= exp_vec;
                         instr_addr <= exp_vec;
@@ -267,7 +321,7 @@ module n19_processor #(
                             OP_FLUSHMEM: mem_flush <= 1'b1;
                             OP_FLUSHCAC: ;
 
-                            // --- メモリ読み出し (2clk: ポートBに投げて1clkだけ待つ) ---
+                            // --- メモリ読み出し (ポートBに投げてウェイト) ---
                             OP_LD: begin
                                 data_addr  <= imm17[ADDR_W-1:0];
                                 load_dst   <= dst;
@@ -281,11 +335,13 @@ module n19_processor #(
                                 state      <= ST_LD_WAIT;
                             end
 
-                            // --- コールスタック操作 ---
+                            // --- コールスタック操作 (BRAM) ---
                             OP_CALL: begin
                                 if (sp < STACK_DEPTH) begin
-                                    call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, (pc + 1'b1)};
-                                    sp             <= sp + 1'b1;
+                                    stk_we    <= 1'b1;
+                                    stk_waddr <= sp[SP_W-1:0];
+                                    stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, (pc + 1'b1)};
+                                    sp        <= sp + 1'b1;
                                 end
                                 pc         <= imm17[ADDR_W-1:0];
                                 instr_addr <= imm17[ADDR_W-1:0];
@@ -294,26 +350,38 @@ module n19_processor #(
                             OP_RET: begin
                                 if (sp > 0) begin
                                     sp         <= sp - 1'b1;
-                                    pc         <= call_stack[sp - 1'b1][ADDR_W-1:0];
-                                    instr_addr <= call_stack[sp - 1'b1][ADDR_W-1:0];
-                                    state      <= ST_IFETCH;
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    stk_op     <= STK_OP_RET;
+                                    instr_addr <= pc + 1'b1;
+                                    state      <= ST_STK_WAIT;
                                 end
                             end
                             OP_PUSH: begin
                                 if (sp < STACK_DEPTH) begin
-                                    call_stack[sp] <= cache_arr[dst];
-                                    sp             <= sp + 1'b1;
+                                    stk_we    <= 1'b1;
+                                    stk_waddr <= sp[SP_W-1:0];
+                                    stk_wdata <= cache_arr[dst];
+                                    sp        <= sp + 1'b1;
                                 end
                             end
                             OP_POP: begin
                                 if (sp > 0) begin
-                                    sp             <= sp - 1'b1;
-                                    cache_arr[dst] <= call_stack[sp - 1'b1];
+                                    sp         <= sp - 1'b1;
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    load_dst   <= dst;
+                                    stk_op     <= STK_OP_POP;
+                                    instr_addr <= pc + 1'b1;
+                                    state      <= ST_STK_WAIT;
                                 end
                             end
                             OP_PEAK: begin
-                                if (sp > 0)
-                                    cache_arr[dst] <= call_stack[sp - 1'b1];
+                                if (sp > 0) begin
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    load_dst   <= dst;
+                                    stk_op     <= STK_OP_PEAK;
+                                    instr_addr <= pc + 1'b1;
+                                    state      <= ST_STK_WAIT;
+                                end
                             end
 
                             default: ;
