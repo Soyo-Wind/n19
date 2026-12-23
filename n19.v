@@ -95,10 +95,11 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
-    localparam ST_IFETCH  = 3'd0, // 分岐直後・リセット直後の1clk待ち
-               ST_FETCH   = 3'd1, // 通常実行
-               ST_LD_WAIT = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
-               ST_LD_CAP  = 3'd3; // data_rdata を cache_arr に取り込む
+    localparam [1:0]
+        ST_IFETCH  = 3'd0, // 分岐直後・リセット直後の1clk待ち
+        ST_FETCH   = 3'd1, // 通常実行
+        ST_LD_WAIT = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
+        ST_LD_CAP  = 3'd3; // data_rdata を cache_arr に取り込む
 
     reg [1:0] state;
     reg [4:0] load_dst;    // メモリ読み出し結果を書き込むキャッシュ番号
