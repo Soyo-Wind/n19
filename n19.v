@@ -95,7 +95,7 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
-    localparam [2:0]
+    localparam [3:0]
         ST_IFETCH   = 3'd0, // 分岐直後・リセット直後の1clk待ち
         ST_FETCH    = 3'd1, // 通常実行
         ST_LD_WAIT  = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
@@ -103,14 +103,15 @@ module n19_processor #(
         ST_STK_WAIT = 3'd4, // stk_raddr が BRAM にサンプリングされるのを待つ
         ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
         ST_DIV      = 3'd6, // 除算・剰余（マルチサイクル 32clk）
-        ST_SWAP     = 3'd7; // SWAP 2クロック目（srcA へ書き戻し）
+        ST_SWAP     = 3'd7, // SWAP 2クロック目（srcA へ書き戻し）
+        ST_MUL      = 4'd8; // MUL 2クロック目（乗算実行＆書き戻し）
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
         STK_OP_RET  = 2'd1,
         STK_OP_PEAK = 2'd2;
 
-    reg [2:0] state;
+    reg [3:0] state;
     reg [4:0] load_dst;    // メモリ / スタック / 除算結果を書き込むキャッシュ番号
     reg [1:0] stk_op;      // スタック読み出し元の命令種別
 
@@ -137,6 +138,10 @@ module n19_processor #(
     // SWAP 用一時レジスタ（1クロック2ポートライト廃止用）
     reg [4:0]        swap_dst;
     reg [DATA_W-1:0] swap_data;
+
+    // MUL パイプライン用レジスタ（MUX遅延と MULT18X18D 遅延を分離）
+    reg [DATA_W-1:0] mul_a;
+    reg [DATA_W-1:0] mul_b;
 
     // マルチサイクル除算・剰余用レジスタ（DIV / MOD 共通）
     reg [5:0]        div_cnt;
@@ -223,6 +228,8 @@ module n19_processor #(
             mem_flush   <= 1'b0;
             swap_dst    <= 5'd0;
             swap_data   <= {DATA_W{1'b0}};
+            mul_a       <= {DATA_W{1'b0}};
+            mul_b       <= {DATA_W{1'b0}};
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -297,6 +304,13 @@ module n19_processor #(
                     state               <= ST_FETCH;
                 end
 
+                // --- MUL 2クロック目: ラッチ済みの入力を乗算して書き戻す ---
+                ST_MUL: begin
+                    cache_arr[load_dst] <= mul_a * mul_b;
+                    instr_addr          <= pc + 1'b1;
+                    state               <= ST_FETCH;
+                end
+
                 // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
                 default: begin
                     if (int_trigger) begin
@@ -319,7 +333,13 @@ module n19_processor #(
                             // --- 演算・ビット操作 (1clk) ---
                             OP_ADD:    cache_arr[dst] <= reg_a + reg_b;
                             OP_SUB:    cache_arr[dst] <= reg_a - reg_b;
-                            OP_MUL:    cache_arr[dst] <= reg_a * reg_b;
+                            OP_MUL: begin
+                                mul_a      <= reg_a;
+                                mul_b      <= reg_b;
+                                load_dst   <= dst;
+                                instr_addr <= pc + 1'b1;
+                                state      <= ST_MUL;
+                            end
                             OP_DIV, OP_MOD: begin
                                 load_dst   <= dst;
                                 div_is_mod <= (op == OP_MOD);
