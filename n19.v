@@ -189,13 +189,13 @@ module n19_processor #(
                     state    <= ST_IFETCH;
                 end
 
-                // --- 3clk目: pc の命令フェッチ待ち ---
+                // --- 3clk目: ram[pc] が mem_rdata に出るのを待ちつつ、ram[pc+1] を先読み開始 ---
                 ST_IFETCH: begin
-                    mem_addr <= pc;
+                    mem_addr <= pc + 1'b1;
                     state    <= ST_FETCH;
                 end
 
-                // --- 通常実行（ST_FETCH） ---
+                // --- 通常実行（ST_FETCH: mem_rdata には ram[pc] が揃っている） ---
                 default: begin
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
@@ -208,8 +208,9 @@ module n19_processor #(
                         mem_read_en <= 1'b0;
                         state       <= ST_IFETCH;
                     end else begin
+                        // デフォルト: 1clk連続実行 (ram[pc+1] は既に先読み中なので pc+2 を出す)
                         pc       <= pc + 1'b1;
-                        mem_addr <= pc + 1'b1;
+                        mem_addr <= pc + 2'd2;
                         state    <= ST_FETCH;
 
                         case (op)
