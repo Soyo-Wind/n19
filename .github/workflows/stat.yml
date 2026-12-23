@@ -19,7 +19,7 @@ jobs:
 
       - name: Yosys
         run: |
-          yosys -q -p "read_verilog n19.v; synth_ecp5 -top n19_processor -noflatten -noshare -nodsp -json n19.json; stat" |
+          yosys -q -p "read_verilog n19.v; synth_ecp5 -top n19_processor -noflatten -nowidelut -nodsp -json n19.json; stat" |
           tee stat.log | 
           grep -A 25 "Printing statistics." |
           grep -E "Number of cells:|LUT4|TRELLIS_FF|DP16KD|MULT18X18D|TRELLIS_RAM" || true
