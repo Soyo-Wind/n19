@@ -15,12 +15,16 @@ module tb_n19;
     reg rst_n;
     reg int_err_raw;
 
-    // メモリバス
-    wire [ADDR_W-1:0] mem_addr;
-    wire [DATA_W-1:0] mem_wdata;
-    wire              mem_we;
+    // ポートA: 命令フェッチ専用バス（リードオンリー）
+    wire [ADDR_W-1:0] instr_addr;
+    reg  [DATA_W-1:0] instr_rdata;
+
+    // ポートB: データ読み書き専用バス (LD / ST)
+    wire [ADDR_W-1:0] data_addr;
+    wire [DATA_W-1:0] data_wdata;
+    wire              data_we;
     wire              mem_flush;
-    reg  [DATA_W-1:0] mem_rdata;
+    reg  [DATA_W-1:0] data_rdata;
 
     // デバッグ出力（n19.v 互換: c0=dbg_ra, c1=dbg_rb）
     wire [DATA_W-1:0] dbg_ra;
@@ -38,11 +42,13 @@ module tb_n19;
         .rst_n       (rst_n),
         .clk_int     (clk_int),
         .int_err_raw (int_err_raw),
-        .mem_addr    (mem_addr),
-        .mem_wdata   (mem_wdata),
-        .mem_we      (mem_we),
+        .instr_addr  (instr_addr),
+        .instr_rdata (instr_rdata),
+        .data_addr   (data_addr),
+        .data_wdata  (data_wdata),
+        .data_we     (data_we),
         .mem_flush   (mem_flush),
-        .mem_rdata   (mem_rdata),
+        .data_rdata  (data_rdata),
         .dbg_ra      (dbg_ra),
         .dbg_rb      (dbg_rb),
         .dbg_pc      (dbg_pc),
@@ -62,13 +68,18 @@ module tb_n19;
         $readmemh("prog.hex", ram);
     end
 
+    // ポートA: 同期リード（命令フェッチを裏で常時実行）
     always @(posedge clk_sys) begin
-        if (mem_we) begin
-            ram[mem_addr] <= mem_wdata;
-            $display("[%0t] MEM_WRITE addr=0x%03h data=0x%08h", $time, mem_addr, mem_wdata);
+        instr_rdata <= ram[instr_addr];
+    end
+
+    // ポートB: 同期リード/ライト（LD/ST が命令フェッチを止めない）
+    always @(posedge clk_sys) begin
+        if (data_we) begin
+            ram[data_addr] <= data_wdata;
+            $display("[%0t] MEM_WRITE addr=0x%03h data=0x%08h", $time, data_addr, data_wdata);
         end
-        // 同期リード：翌クロックで mem_rdata に確定する
-        mem_rdata <= ram[mem_addr];
+        data_rdata <= ram[data_addr];
     end
 
     initial clk_sys = 1'b0;
@@ -91,9 +102,9 @@ module tb_n19;
         rst_n = 1'b1;
         $display("[TB] Reset released.");
 
-        // モニタ（c0, c1 を表示）
-        $monitor("[%0t] PC=0x%03h C0=0x%08h C1=0x%08h | mem_addr=0x%03h mem_rdata=0x%08h we=%b",
-                 $time, dbg_pc, dbg_ra, dbg_rb, mem_addr, mem_rdata, mem_we);
+        // モニタ（命令側・データ側の両方を表示）
+        $monitor("[%0t] PC=0x%03h C0=0x%08h C1=0x%08h | i_addr=0x%03h i_rdata=0x%08h | d_addr=0x%03h d_rdata=0x%08h we=%b",
+                 $time, dbg_pc, dbg_ra, dbg_rb, instr_addr, instr_rdata, data_addr, data_rdata, data_we);
 
         cycle_cnt = 0;
         while (!dbg_halted && cycle_cnt < MAX_CYCLES) begin
