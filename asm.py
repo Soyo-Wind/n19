@@ -5,7 +5,7 @@ OPCODES = {
     "ADD": 0,      "SUB": 1,      "DIV": 2,      "MUL": 3,
     "MOD": 4,      "LSHIFT": 5,   "RSHIFT": 6,   "AND": 7,
     "OR": 8,       "NOT": 9,      "XOR": 10,     "JMP": 11,
-    "IF0": 12,     "SETEXP": 13,  "ST": 14,      "LD": 15,
+    "IFEQ": 12,     "SETEXP": 13,  "ST": 14,      "LD": 15,
     "CALL": 16,    "RET": 17,     "FLUSHMEM": 18,"FLUSHCAC": 19,
     "POP": 20,     "PUSH": 21,    "CLI": 22,     "LD_IND": 23,
     "LDI": 24,     "MOV": 25,     "ST_ABS": 26,  "PEAK": 27,
@@ -13,12 +13,13 @@ OPCODES = {
 }
 
 # オペランド形式ごとの命令グループ
-FMT_RRR   = {"ADD", "SUB", "DIV", "MUL", "MOD", "LSHIFT", "RSHIFT", "AND", "OR", "XOR"}
-FMT_RR    = {"NOT", "MOV", "SWAP", "ST", "LD_IND"}
-FMT_R     = {"INC", "POP", "PUSH", "PEAK"}
-FMT_R_IMM = {"LDI", "LD", "ST_ABS", "IF0"}
-FMT_IMM   = {"JMP", "CALL", "SETEXP"}
-FMT_NONE  = {"RET", "FLUSHMEM", "FLUSHCAC", "CLI", "STI", "HLT"}
+FMT_RRR    = {"ADD", "SUB", "DIV", "MUL", "MOD", "LSHIFT", "RSHIFT", "AND", "OR", "XOR"}
+FMT_RR     = {"NOT", "MOV", "SWAP", "ST", "LD_IND"}
+FMT_RR_IMM = {"IFEQ"}
+FMT_R      = {"INC", "POP", "PUSH", "PEAK"}
+FMT_R_IMM  = {"LDI", "LD", "ST_ABS"}
+FMT_IMM    = {"JMP", "CALL", "SETEXP"}
+FMT_NONE   = {"RET", "FLUSHMEM", "FLUSHCAC", "CLI", "STI", "HLT"}
 
 def parse_reg(tok: str) -> int:
     t = tok.strip().strip("[]").lower()
@@ -87,6 +88,11 @@ def assemble(source: str) -> list[int]:
         elif cmd in FMT_RR:
             dst, srcA = parse_reg(args[0]), parse_reg(args[1])
             word = (op << 27) | (dst << 22) | (srcA << 17)
+        elif cmd in FMT_RR_IMM:
+            dst = parse_reg(args[0])
+            srcA = parse_reg(args[1])
+            imm = parse_imm(args[2], labels)
+            word = (op << 27) | (dst << 22) | (srcA << 17) | imm
         elif cmd in FMT_R:
             dst = parse_reg(args[0])
             word = (op << 27) | (dst << 22)
