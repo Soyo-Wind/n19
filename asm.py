@@ -12,21 +12,13 @@ OPCODES = {
 }
 
 POOL_BASE = 0x300
-literal_pool = {}
-next_pool_addr = POOL_BASE
 
-def emit_opcode(op_name: str):
-    global pc
-    mem[pc] = (OPCODES[op_name] << 27) & 0xFFFFFFFF
-    pc += 1
-
-def expand_literal_shift_add(val: int):
+def expand_literal_shift_add(val: int) -> list[str]:
     """
     INC を使って val (0..0xFFFFFFFF) を ra に生成する。
     (rb と stack を一時使用)
     """
     val &= 0xFFFFFFFF
-    # ra = 0
     zero_ops = ["PUSH", "SWAP", "POP", "SUB"]
 
     if val == 0:
@@ -38,26 +30,29 @@ def expand_literal_shift_add(val: int):
     ops = zero_ops + ["INC"]  # MSB は必ず 1 なので ra = 1 からスタート
 
     for b in bits[1:]:
-        # ra = ra * 2
         ops += ["PUSH", "SWAP", "POP", "ADD"]
         if b == "1":
             ops.append("INC")
 
     return ops
 
-def expand_literal_pool(val: int):
-    global next_pool_addr
-    val &= 0xFFFFFFFF
-    if val not in literal_pool:
-        literal_pool[val] = next_pool_addr
-        next_pool_addr += 1
-    addr = literal_pool[val]
+def expand_pool_load(addr: int) -> list[str]:
+    """プール上のアドレス addr から READMA で値を ra にロードする命令列"""
     return expand_literal_shift_add(addr) + ["SWAP", "READMA"]
 
 def assemble(source: str) -> list[int]:
     lines = []
     labels = {}
+    literal_pool: dict[str, int] = {}  # token(数値文字列 or ラベル名) -> pool_addr
+    next_pool_addr = POOL_BASE
     pc = 0
+
+    def get_pool_addr(key: str) -> int:
+        nonlocal next_pool_addr
+        if key not in literal_pool:
+            literal_pool[key] = next_pool_addr
+            next_pool_addr += 1
+        return literal_pool[key]
 
     # --- Pass 1: ラベルのアドレス収集とトークン化 ---
     for raw in source.splitlines():
@@ -78,22 +73,33 @@ def assemble(source: str) -> list[int]:
         if cmd == ".ORG":
             pc = int(tokens[1], 0)
         elif cmd == "LITERAL":
-            val = int(tokens[1], 0)  # 10進数(15)も16進数(0xF122B022)もOK
-            # 方式A（小さい数向け）か方式B（32bitフル対応）を自動選択
-            if 0 <= val <= 31:
+            val_str = tokens[1]
+            # 数値リテラルで 0..31 なら Shift&Add 直接展開
+            # それ以外（大きな数値やラベル名）はリテラルプール経由
+            try:
+                val = int(val_str, 0)
+                is_small_imm = (0 <= val <= 31)
+            except ValueError:
+                val = None
+                is_small_imm = False
+
+            if is_small_imm:
                 expanded = expand_literal_shift_add(val)
             else:
-                expanded = expand_literal_pool(val)
+                addr = get_pool_addr(val_str)
+                expanded = expand_pool_load(addr)
 
             for eop in expanded:
-                emit_opcode(eop)
-            continue
+                lines.append((pc, eop, []))
+                pc += 1
         else:
             lines.append((pc, cmd, tokens[1:]))
             pc += 1
 
     # --- Pass 2: 機械語（32bitワード）への変換 ---
-    max_addr = max((addr for addr, _, _ in lines), default=-1)
+    max_code_addr = max((addr for addr, _, _ in lines), default=-1)
+    max_pool_addr = max(literal_pool.values(), default=-1)
+    max_addr = max(max_code_addr, max_pool_addr)
     mem = [0] * (max_addr + 1)
 
     for addr, cmd, args in lines:
@@ -107,9 +113,14 @@ def assemble(source: str) -> list[int]:
             mem[addr] = (OPCODES[cmd] & 0x1F) << 27
         else:
             raise ValueError(f"Unknown instruction at {addr}: {cmd}")
-        
-    for val, addr in literal_pool.items():
-        mem[addr] = val
+
+    # リテラルプールの値を解決して書き込む（ラベル名にも対応）
+    for key, paddr in literal_pool.items():
+        if key in labels:
+            mem[paddr] = labels[key] & 0xFFFFFFFF
+        else:
+            mem[paddr] = int(key, 0) & 0xFFFFFFFF
+
     return mem
 
 def write_hex(words: list[int], out_path: str = "prog.hex") -> None:
@@ -127,15 +138,8 @@ if __name__ == "__main__":
         out_path = "prog.hex"
         source = """
         ; サンプルプログラム
-        READMB
-        ADD
-        JMP
-
-        .org 16
-        const_1:
-            .word 1
-        const_loop:
-            .word 0
+        LITERAL 15
+        HLT
         """
 
     words = assemble(source)
