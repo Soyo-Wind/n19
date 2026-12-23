@@ -98,8 +98,8 @@ def assemble(source: str) -> list[int]:
         else:
             raise ValueError(f"Unknown instruction at {addr}: {cmd}")
         
-        for val, addr in literal_pool.items():
-            mem[addr] = val
+    for val, addr in literal_pool.items():
+        mem[addr] = val
     return mem
 
 def write_hex(words: list[int], out_path: str = "prog.hex") -> None:
