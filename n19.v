@@ -237,10 +237,12 @@ module n19_processor #(
                             OP_JMP: begin
                                 pc       <= imm17[ADDR_W-1:0];
                                 mem_addr <= imm17[ADDR_W-1:0];
+                                state    <= ST_RELOAD;
                             end
                             OP_IF0: if (cache_arr[dst] == {DATA_W{1'b0}}) begin
                                 pc       <= imm17[ADDR_W-1:0];
                                 mem_addr <= imm17[ADDR_W-1:0];
+                                state    <= ST_RELOAD;
                             end
 
                             // --- 割り込み制御 ---
@@ -293,12 +295,14 @@ module n19_processor #(
                                 end
                                 pc       <= imm17[ADDR_W-1:0];
                                 mem_addr <= imm17[ADDR_W-1:0];
+                                state    <= ST_RELOAD;
                             end
                             OP_RET: begin
                                 if (sp > 0) begin
                                     sp       <= sp - 1'b1;
                                     pc       <= call_stack[sp - 1'b1][ADDR_W-1:0];
                                     mem_addr <= call_stack[sp - 1'b1][ADDR_W-1:0];
+                                    state    <= ST_RELOAD;
                                 end
                             end
                             OP_PUSH: begin
