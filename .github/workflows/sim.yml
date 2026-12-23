@@ -44,10 +44,6 @@ jobs:
             exit 1
           fi
 
-      - name: Stat
-        run: |
-          yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -json n19.json; stat" | tee stat.log
-          nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json
       - name: Upload
         if: always()
         uses: actions/upload-artifact@v7
@@ -57,6 +53,4 @@ jobs:
             prog.hex
             tb_n19.vcd
             sim.log
-            stat.log
-            report.json
           if-no-files-found: warn
