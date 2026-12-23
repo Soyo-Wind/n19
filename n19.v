@@ -102,7 +102,8 @@ module n19_processor #(
         ST_LD_CAP   = 3'd3, // data_rdata を cache_arr に取り込む
         ST_STK_WAIT = 3'd4, // stk_raddr が BRAM にサンプリングされるのを待つ
         ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
-        ST_DIV      = 3'd6; // 除算・剰余（マルチサイクル 32clk）
+        ST_DIV      = 3'd6, // 除算・剰余（マルチサイクル 32clk）
+        ST_SWAP     = 3'd7; // SWAP 2クロック目（srcA へ書き戻し）
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
@@ -130,8 +131,12 @@ module n19_processor #(
         stk_rdata <= call_stack[stk_raddr];
     end
 
-    // キャッシュ配列（レジスタ廃止のためこれが唯一の作業領域）
+    // キャッシュ配列（レジスタ廃止用）
     reg [DATA_W-1:0] cache_arr [0:CAC_SIZE-1];
+
+    // SWAP 用一時レジスタ（1クロック2ポートライト廃止用）
+    reg [4:0]        swap_dst;
+    reg [DATA_W-1:0] swap_data;
 
     // マルチサイクル除算・剰余用レジスタ（DIV / MOD 共通）
     reg [5:0]        div_cnt;
@@ -214,6 +219,8 @@ module n19_processor #(
             data_wdata  <= {DATA_W{1'b0}};
             data_we     <= 1'b0;
             mem_flush   <= 1'b0;
+            swap_dst    <= 5'd0;
+            swap_data   <= {DATA_W{1'b0}};
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -281,6 +288,13 @@ module n19_processor #(
                     end
                 end
 
+                // --- SWAP 2クロック目: 退避した元の dst を srcA に書き戻す ---
+                ST_SWAP: begin
+                    cache_arr[swap_dst] <= swap_data;
+                    instr_addr          <= pc + 1'b1;
+                    state               <= ST_FETCH;
+                end
+
                 // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
                 default: begin
                     if (int_trigger) begin
@@ -327,8 +341,11 @@ module n19_processor #(
                             OP_INC:    cache_arr[dst] <= cache_arr[dst] + 32'd1;
                             OP_MOV:    cache_arr[dst] <= cache_arr[srcA];
                             OP_SWAP: begin
-                                cache_arr[dst]  <= cache_arr[srcA];
-                                cache_arr[srcA] <= cache_arr[dst];
+                                cache_arr[dst] <= cache_arr[srcA];
+                                swap_dst       <= srcA;
+                                swap_data      <= cache_arr[dst];
+                                instr_addr     <= pc + 1'b1;
+                                state          <= ST_SWAP;
                             end
                             OP_LDI:    cache_arr[dst] <= {{(DATA_W-17){1'b0}}, imm17};
 
