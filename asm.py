@@ -11,6 +11,11 @@ OPCODES = {
     "STI": 28,     "HLT": 29,     "SWAP": 30,    "ONE": 31
 }
 
+def emit_opcode(op_name: str):
+    global pc
+    mem[pc] = (OPCODES[op_name] << 27) & 0xFFFFFFFF
+    pc += 1
+
 def expand_literal_shift_add(val: int):
     """
     val (0..0xFFFFFFFF) を ra に生成する命令列を返す。
