@@ -210,7 +210,7 @@ module n19_processor #(
                     end else begin
                         pc       <= pc + 1'b1;
                         mem_addr <= pc + 1'b1;
-                        state    <= ST_IFETCH;
+                        state    <= ST_FETCH;
 
                         case (op)
                             // --- 演算・ビット操作 ---
