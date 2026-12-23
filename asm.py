@@ -1,60 +1,45 @@
 import sys
 
+# [31:27] op (5b) | [26:22] dst (5b) | [21:17] srcA (5b) | [16:12] srcB (5b) / [16:0] imm17 (17b)
 OPCODES = {
     "ADD": 0,      "SUB": 1,      "DIV": 2,      "MUL": 3,
     "MOD": 4,      "LSHIFT": 5,   "RSHIFT": 6,   "AND": 7,
     "OR": 8,       "NOT": 9,      "XOR": 10,     "JMP": 11,
-    "IF0": 12,     "SETEXP": 13,  "SETMEM": 14,  "SETCAC": 15,
+    "IF0": 12,     "SETEXP": 13,  "ST": 14,      "LD": 15,
     "CALL": 16,    "RET": 17,     "FLUSHMEM": 18,"FLUSHCAC": 19,
-    "POP": 20,     "PUSH": 21,    "CLI": 22,     "READMA": 23,
-    "READMB": 24,  "READCA": 25,  "READCB": 26,  "PEAK": 27,
-    "STI": 28,     "HLT": 29,     "SWAP": 30,    "INC": 31
+    "POP": 20,     "PUSH": 21,    "CLI": 22,     "LD_IND": 23,
+    "LDI": 24,     "MOV": 25,     "ST_ABS": 26,  "PEAK": 27,
+    "STI": 28,     "HLT": 29,     "SWAP": 30,    "INC": 31,
 }
 
-POOL_BASE = 0x300
+# オペランド形式ごとの命令グループ
+FMT_RRR   = {"ADD", "SUB", "DIV", "MUL", "MOD", "LSHIFT", "RSHIFT", "AND", "OR", "XOR"}
+FMT_RR    = {"NOT", "MOV", "SWAP", "ST", "LD_IND"}
+FMT_R     = {"INC", "POP", "PUSH", "PEAK"}
+FMT_R_IMM = {"LDI", "LD", "ST_ABS", "IF0"}
+FMT_IMM   = {"JMP", "CALL", "SETEXP"}
+FMT_NONE  = {"RET", "FLUSHMEM", "FLUSHCAC", "CLI", "STI", "HLT"}
 
-def expand_literal_shift_add(val: int) -> list[str]:
-    """
-    INC を使って val (0..0xFFFFFFFF) を ra に生成する。
-    (rb と stack を一時使用)
-    """
-    val &= 0xFFFFFFFF
-    zero_ops = ["PUSH", "SWAP", "POP", "SUB"]
+def parse_reg(tok: str) -> int:
+    t = tok.strip().strip("[]").lower()
+    if t.startswith("c") and t[1:].isdigit():
+        idx = int(t[1:])
+        if 0 <= idx <= 31:
+            return idx
+    raise ValueError(f"Invalid cache register: {tok}")
 
-    if val == 0:
-        return zero_ops
-    if val == 1:
-        return zero_ops + ["INC"]
-
-    bits = bin(val)[2:]
-    ops = zero_ops + ["INC"]  # MSB は必ず 1 なので ra = 1 からスタート
-
-    for b in bits[1:]:
-        ops += ["PUSH", "SWAP", "POP", "ADD"]
-        if b == "1":
-            ops.append("INC")
-
-    return ops
-
-def expand_pool_load(addr: int) -> list[str]:
-    """プール上のアドレス addr から READMA で値を ra にロードする命令列"""
-    return expand_literal_shift_add(addr) + ["SWAP", "READMA"]
+def parse_imm(tok: str, labels: dict[str, int]) -> int:
+    t = tok.strip().strip("[]")
+    if t in labels:
+        return labels[t] & 0x1FFFF
+    return int(t, 0) & 0x1FFFF
 
 def assemble(source: str) -> list[int]:
     lines = []
-    labels = {}
-    literal_pool: dict[str, int] = {}  # token(数値文字列 or ラベル名) -> pool_addr
-    next_pool_addr = POOL_BASE
+    labels: dict[str, int] = {}
     pc = 0
 
-    def get_pool_addr(key: str) -> int:
-        nonlocal next_pool_addr
-        if key not in literal_pool:
-            literal_pool[key] = next_pool_addr
-            next_pool_addr += 1
-        return literal_pool[key]
-
-    # --- Pass 1: ラベルのアドレス収集とトークン化 ---
+    # --- Pass 1: ラベル収集とトークン化 ---
     for raw in source.splitlines():
         line = raw.split(";", 1)[0].split("#", 1)[0].strip()
         if not line:
@@ -67,39 +52,18 @@ def assemble(source: str) -> list[int]:
             if not line:
                 continue
 
-        tokens = line.split()
+        # カンマを空白に置換して分割
+        tokens = line.replace(",", " ").split()
         cmd = tokens[0].upper()
 
         if cmd == ".ORG":
             pc = int(tokens[1], 0)
-        elif cmd == "LITERAL":
-            val_str = tokens[1]
-            # 数値リテラルで 0..31 なら Shift&Add 直接展開
-            # それ以外（大きな数値やラベル名）はリテラルプール経由
-            try:
-                val = int(val_str, 0)
-                is_small_imm = (0 <= val <= 31)
-            except ValueError:
-                val = None
-                is_small_imm = False
-
-            if is_small_imm:
-                expanded = expand_literal_shift_add(val)
-            else:
-                addr = get_pool_addr(val_str)
-                expanded = expand_pool_load(addr)
-
-            for eop in expanded:
-                lines.append((pc, eop, []))
-                pc += 1
         else:
             lines.append((pc, cmd, tokens[1:]))
             pc += 1
 
     # --- Pass 2: 機械語（32bitワード）への変換 ---
-    max_code_addr = max((addr for addr, _, _ in lines), default=-1)
-    max_pool_addr = max(literal_pool.values(), default=-1)
-    max_addr = max(max_code_addr, max_pool_addr)
+    max_addr = max((addr for addr, _, _ in lines), default=-1)
     mem = [0] * (max_addr + 1)
 
     for addr, cmd, args in lines:
@@ -109,17 +73,36 @@ def assemble(source: str) -> list[int]:
                 mem[addr] = labels[val_str] & 0xFFFFFFFF
             else:
                 mem[addr] = int(val_str, 0) & 0xFFFFFFFF
-        elif cmd in OPCODES:
-            mem[addr] = (OPCODES[cmd] & 0x1F) << 27
-        else:
-            raise ValueError(f"Unknown instruction at {addr}: {cmd}")
+            continue
 
-    # リテラルプールの値を解決して書き込む（ラベル名にも対応）
-    for key, paddr in literal_pool.items():
-        if key in labels:
-            mem[paddr] = labels[key] & 0xFFFFFFFF
+        if cmd not in OPCODES:
+            raise ValueError(f"Unknown instruction at 0x{addr:03X}: {cmd}")
+
+        op = OPCODES[cmd] & 0x1F
+        dst = srcA = srcB = imm = 0
+
+        if cmd in FMT_RRR:
+            dst, srcA, srcB = parse_reg(args[0]), parse_reg(args[1]), parse_reg(args[2])
+            word = (op << 27) | (dst << 22) | (srcA << 17) | (srcB << 12)
+        elif cmd in FMT_RR:
+            dst, srcA = parse_reg(args[0]), parse_reg(args[1])
+            word = (op << 27) | (dst << 22) | (srcA << 17)
+        elif cmd in FMT_R:
+            dst = parse_reg(args[0])
+            word = (op << 27) | (dst << 22)
+        elif cmd in FMT_R_IMM:
+            dst = parse_reg(args[0])
+            imm = parse_imm(args[1], labels)
+            word = (op << 27) | (dst << 22) | imm
+        elif cmd in FMT_IMM:
+            imm = parse_imm(args[0], labels)
+            word = (op << 27) | imm
+        elif cmd in FMT_NONE:
+            word = (op << 27)
         else:
-            mem[paddr] = int(key, 0) & 0xFFFFFFFF
+            raise ValueError(f"Unhandled format for {cmd}")
+
+        mem[addr] = word & 0xFFFFFFFF
 
     return mem
 
@@ -137,8 +120,7 @@ if __name__ == "__main__":
     else:
         out_path = "prog.hex"
         source = """
-        ; サンプルプログラム
-        LITERAL 15
+        LDI c0, 15
         HLT
         """
 
