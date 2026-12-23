@@ -8,7 +8,7 @@ OPCODES = {
     "CALL": 16,    "RET": 17,     "FLUSHMEM": 18,"FLUSHCAC": 19,
     "POP": 20,     "PUSH": 21,    "CLI": 22,     "READMA": 23,
     "READMB": 24,  "READCA": 25,  "READCB": 26,  "PEAK": 27,
-    "STI": 28,     "HLT": 29,     "SWAP": 30,    "ONE": 31
+    "STI": 28,     "HLT": 29,     "SWAP": 30,    "INC": 31
 }
 
 POOL_BASE = 0x300
@@ -21,18 +21,28 @@ def emit_opcode(op_name: str):
     pc += 1
 
 def expand_literal_shift_add(val: int):
+    """
+    INC を使って val (0..0xFFFFFFFF) を ra に生成する。
+    (rb と stack を一時使用)
+    """
     val &= 0xFFFFFFFF
+    # ra = 0
+    zero_ops = ["PUSH", "SWAP", "POP", "SUB"]
+
     if val == 0:
-        return ["ONE", "SWAP", "ONE", "SUB"]
+        return zero_ops
     if val == 1:
-        return ["ONE"]
+        return zero_ops + ["INC"]
 
     bits = bin(val)[2:]
-    ops = ["ONE"]
+    ops = zero_ops + ["INC"]  # MSB は必ず 1 なので ra = 1 からスタート
+
     for b in bits[1:]:
+        # ra = ra * 2
         ops += ["PUSH", "SWAP", "POP", "ADD"]
         if b == "1":
-            ops += ["PUSH", "ONE", "SWAP", "POP", "ADD"]
+            ops.append("INC")
+
     return ops
 
 def expand_literal_pool(val: int):
