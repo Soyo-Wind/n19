@@ -6,8 +6,8 @@ module tb_n19;
     localparam ADDR_W      = 12;
     localparam MEM_DEPTH   = (1 << ADDR_W);
     localparam STACK_DEPTH = 256;
-    localparam CAC_SIZE    = 64;
-    localparam MAX_CYCLES = 50000;
+    localparam CAC_SIZE    = 32;    // n19_processor の 5bit 指定 (0..31) に合わせる
+    localparam MAX_CYCLES  = 5000;  // 限定CISC版は数百サイクルで完了
     integer cycle_cnt;
 
     reg clk_sys;
@@ -22,7 +22,7 @@ module tb_n19;
     wire              mem_flush;
     reg  [DATA_W-1:0] mem_rdata;
 
-    // デバッグ出力
+    // デバッグ出力（n19.v 互換: c0=dbg_ra, c1=dbg_rb）
     wire [DATA_W-1:0] dbg_ra;
     wire [DATA_W-1:0] dbg_rb;
     wire [ADDR_W-1:0] dbg_pc;
@@ -91,8 +91,8 @@ module tb_n19;
         rst_n = 1'b1;
         $display("[TB] Reset released.");
 
-        // モニタ（必要に応じてコメントアウト）
-        $monitor("[%0t] PC=0x%03h RA=0x%08h RB=0x%08h | mem_addr=0x%03h mem_rdata=0x%08h we=%b",
+        // モニタ（c0, c1 を表示）
+        $monitor("[%0t] PC=0x%03h C0=0x%08h C1=0x%08h | mem_addr=0x%03h mem_rdata=0x%08h we=%b",
                  $time, dbg_pc, dbg_ra, dbg_rb, mem_addr, mem_rdata, mem_we);
 
         cycle_cnt = 0;
@@ -102,7 +102,7 @@ module tb_n19;
         end
 
         if (dbg_halted) begin
-            $display("[PASS] Halted by HLT at cycle %0d (PC=0x%03h, RA=0x%08h, RB=0x%08h)",
+            $display("[PASS] Halted by HLT at cycle %0d (PC=0x%03h, C0=0x%08h, C1=0x%08h)",
                      cycle_cnt, dbg_pc, dbg_ra, dbg_rb);
             $display("SIMULATION_PASSED");
         end else begin
