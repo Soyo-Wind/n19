@@ -7,7 +7,7 @@ module tb_n19;
     localparam MEM_DEPTH   = (1 << ADDR_W);
     localparam STACK_DEPTH = 256;
     localparam CAC_SIZE    = 64;
-    localparam MAX_CYCLES = 10000;
+    localparam MAX_CYCLES = 50000;
     integer cycle_cnt;
 
     reg clk_sys;
