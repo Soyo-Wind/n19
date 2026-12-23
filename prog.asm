@@ -1,28 +1,48 @@
 ; ============================================================================
-; call_bench.asm - 再帰呼び出しで 1..10 の合計を計算
-; 出力先: mem[0x200] = 55 (0x00000037)
-;   c0 = 引数 n / 戻り値
-;   c1 = 0 (ゼロ比較用)
-;   c2 = 作業用
-;   c3 = 1 (減算用)
+; max_search.asm - 配列の最大値探索 (8要素)
+; 入力: mem[0x100 .. 0x107]
+; 出力: mem[0x200] = 0x0000005A (90)
+;   c0 = ptr (0x100..)
+;   c1 = end_ptr (0x108)
+;   c2 = max
+;   c3 = val
+;   c4 = diff (val - max)
+;   c5 = 31 (符号ビットシフト量)
+;   c6 = sign (0 or 1)
+;   c7 = 0 (ゼロ比較用)
 ; ============================================================================
 
-    LDI c0, 10
-    LDI c1, 0
-    LDI c3, 1
-    CALL sum_rec
-    ST_ABS c0, [0x200]  ; 結果を mem[0x200] に保存
+    LDI c0, 0x100
+    LDI c1, 0x108
+    LDI c2, 0
+    LDI c5, 31
+    LDI c7, 0
+
+loop:
+    LD_IND c3, [c0]     ; c3 = mem[ptr]
+    SUB    c4, c3, c2   ; c4 = val - max
+    RSHIFT c6, c4, c5   ; c6 = (val < max) ? 1 : 0
+    IFEQ   c6, c7, upd  ; sign == 0 なら val >= max なので更新
+    JMP    next_p
+
+upd:
+    MOV    c2, c3       ; max = val
+
+next_p:
+    INC    c0           ; ptr++
+    IFEQ   c0, c1, done ; ptr == 0x108 なら終了
+    JMP    loop
+
+done:
+    ST_ABS c2, [0x200]
     HLT
 
-sum_rec:
-    IFEQ c0, c1, base   ; if (n == 0) return 0
-    PUSH c0             ; 現在の n をスタックに退避
-    SUB  c0, c0, c3     ; n = n - 1
-    CALL sum_rec        ; sum_rec(n - 1) -> c0 に戻る
-    POP  c2             ; 退避しておいた n を c2 に復帰
-    ADD  c0, c0, c2     ; c0 = sum(n-1) + n
-    RET
-
-base:
-    LDI  c0, 0
-    RET
+.org 0x100
+    .word 12
+    .word 45
+    .word 7
+    .word 90            ; 0x0000005A (最大値)
+    .word 23
+    .word 88
+    .word 3
+    .word 51
