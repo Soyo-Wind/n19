@@ -3,8 +3,8 @@
 module n19_processor #(
     parameter DATA_W      = 32,   // データ幅
     parameter ADDR_W      = 12,   // メモリ空間（4Kワード）
-    parameter STACK_DEPTH = 256,  // 非再帰コールスタック（200〜500段）
-    parameter CAC_SIZE    = 64    // 配列キャッシュ（データバッファ最大値）
+    parameter STACK_DEPTH = 256,  // 非再帰コールスタック
+    parameter CAC_SIZE    = 32    // キャッシュ（実質レジスタファイル 0..31）
 )(
     // 処理ブロック用クロック・リセット
     input  wire              clk_sys,
@@ -14,14 +14,14 @@ module n19_processor #(
     input  wire              clk_int,
     input  wire              int_err_raw,
 
-    // 外部メモリ（自己改変コードもここ経由）
+    // 外部メモリ
     output reg  [ADDR_W-1:0] mem_addr,
     output reg  [DATA_W-1:0] mem_wdata,
     output reg               mem_we,
     output reg               mem_flush,
     input  wire [DATA_W-1:0] mem_rdata,
 
-    // デバッグ用モニタ
+    // デバッグ用モニタ（bench.v互換のため c0, c1 を出力）
     output wire [DATA_W-1:0] dbg_ra,
     output wire [DATA_W-1:0] dbg_rb,
     output wire [ADDR_W-1:0] dbg_pc,
@@ -40,100 +40,101 @@ module n19_processor #(
         end
     endfunction
 
-    localparam SP_W      = clog2(STACK_DEPTH);
-    localparam CAC_IDX_W = clog2(CAC_SIZE);
+    localparam SP_W = clog2(STACK_DEPTH);
 
     // ------------------------------------------------------------------------
-    // 1. 命令セット
+    // 1. 命令セット（32bit固定長・限定CISC）
+    //    [31:27] op (5b)
+    //    [26:22] dst (5b)
+    //    [21:17] srcA (5b)
+    //    [16:12] srcB (5b)  /  [16:0] imm17 (17b)
     // ------------------------------------------------------------------------
     localparam [4:0]
-        OP_ADD      = 5'd0,
-        OP_SUB      = 5'd1,
-        OP_DIV      = 5'd2,
-        OP_MUL      = 5'd3,
-        OP_MOD      = 5'd4,
-        OP_LSHIFT   = 5'd5,
-        OP_RSHIFT   = 5'd6,
-        OP_AND      = 5'd7,
-        OP_OR       = 5'd8,
-        OP_NOT      = 5'd9,
-        OP_XOR      = 5'd10,
-        OP_JMP      = 5'd11,
-        OP_IF0      = 5'd12,
-        OP_SETEXP   = 5'd13,
-        OP_SETMEM   = 5'd14,
-        OP_SETCAC   = 5'd15,
-        OP_CALL     = 5'd16,
-        OP_RET      = 5'd17,
-        OP_FLUSHMEM = 5'd18,
-        OP_FLUSHCAC = 5'd19,
-        OP_POP      = 5'd20,
-        OP_PUSH     = 5'd21,
-        OP_CLI      = 5'd22,
-        OP_READMA   = 5'd23, // memory -> ra (addr: rb)
-        OP_READMB   = 5'd24, // memory -> rb (addr: ra)
-        OP_READCA   = 5'd25, // cache  -> ra (idx:  rb)
-        OP_READCB   = 5'd26, // cache  -> rb (idx:  ra)
-        OP_PEAK     = 5'd27,
-        OP_STI      = 5'd28, // 割り込み許可
-        OP_HLT      = 5'd29,
-        OP_SWAP     = 5'd30,
-        OP_INC      = 5'd31;
+        OP_ADD      = 5'd0,  // c[dst] = c[srcA] + c[srcB]
+        OP_SUB      = 5'd1,  // c[dst] = c[srcA] - c[srcB]
+        OP_DIV      = 5'd2,  // c[dst] = c[srcA] / c[srcB]
+        OP_MUL      = 5'd3,  // c[dst] = c[srcA] * c[srcB]
+        OP_MOD      = 5'd4,  // c[dst] = c[srcA] % c[srcB]
+        OP_LSHIFT   = 5'd5,  // c[dst] = c[srcA] << c[srcB][4:0]
+        OP_RSHIFT   = 5'd6,  // c[dst] = c[srcA] >> c[srcB][4:0]
+        OP_AND      = 5'd7,  // c[dst] = c[srcA] & c[srcB]
+        OP_OR       = 5'd8,  // c[dst] = c[srcA] | c[srcB]
+        OP_NOT      = 5'd9,  // c[dst] = ~c[srcA]
+        OP_XOR      = 5'd10, // c[dst] = c[srcA] ^ c[srcB]
+        OP_JMP      = 5'd11, // pc = imm17
+        OP_IF0      = 5'd12, // if (c[dst] == 0) pc = imm17
+        OP_SETEXP   = 5'd13, // exp_vec = imm17
+        OP_ST       = 5'd14, // mem[c[dst]] = c[srcA]
+        OP_LD       = 5'd15, // c[dst] = mem[imm17]
+        OP_CALL     = 5'd16, // push(pc+1), pc = imm17
+        OP_RET      = 5'd17, // pc = pop()
+        OP_FLUSHMEM = 5'd18, // mem_flush = 1
+        OP_FLUSHCAC = 5'd19, // (reserved)
+        OP_POP      = 5'd20, // c[dst] = pop()
+        OP_PUSH     = 5'd21, // push(c[dst])
+        OP_CLI      = 5'd22, // int_en = 0
+        OP_LD_IND   = 5'd23, // c[dst] = mem[c[srcA]]
+        OP_LDI      = 5'd24, // c[dst] = imm17 (ゼロ拡張)
+        OP_MOV      = 5'd25, // c[dst] = c[srcA]
+        OP_ST_ABS   = 5'd26, // mem[imm17] = c[dst]
+        OP_PEAK     = 5'd27, // c[dst] = stack[sp-1]
+        OP_STI      = 5'd28, // int_en = 1
+        OP_HLT      = 5'd29, // halt
+        OP_SWAP     = 5'd30, // c[dst] <-> c[srcA]
+        OP_INC      = 5'd31; // c[dst] = c[dst] + 1
 
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
     // ------------------------------------------------------------------------
-    reg [DATA_W-1:0] ra, rb;             // レジスタ
-    reg [ADDR_W-1:0] pc;                 // プログラムカウンタ
-    reg [ADDR_W-1:0] exp_vec;            // 例外ジャンプ先
-    reg              int_en;             // 割り込み許可フラグ
-    reg              halted;             // halt flag
+    reg [ADDR_W-1:0] pc;
+    reg [ADDR_W-1:0] exp_vec;
+    reg              int_en;
+    reg              halted;
 
-    // メモリ読み出し・フェッチ用ステートマシン定義
     localparam [1:0]
-        ST_FETCH    = 2'd0, // 命令実行（mem_rdata に pc の命令が揃っている状態）
-        ST_MEM_WAIT = 2'd1, // データアドレス取り込み待ち（1clk）
-        ST_RELOAD   = 2'd2, // データ取り込み & 次命令アドレス出力（1clk）
-        ST_IFETCH   = 2'd3; // 次命令が mem_rdata に出てくるのを待つ（1clk）
+        ST_FETCH    = 2'd0,
+        ST_MEM_WAIT = 2'd1,
+        ST_RELOAD   = 2'd2,
+        ST_IFETCH   = 2'd3;
 
     reg [1:0] state;
-    reg       read_to_b;   // 0: raへ取り込み, 1: rbへ取り込み
-    reg       mem_read_en; // 1: データ読み出し時のみ ra/rb を更新
+    reg [4:0] load_dst;    // メモリ読み出し結果を書き込むキャッシュ番号
+    reg       mem_read_en;
 
-    // コールスタック（BRAM推論される形）
+    // コールスタック
     reg [DATA_W-1:0] call_stack [0:STACK_DEPTH-1];
-    reg [SP_W:0]     sp; // スタックポインタ
+    reg [SP_W:0]     sp;
 
-    // 小さめキャッシュ（配列：データともポインタとも解釈可能）
+    // キャッシュ配列（レジスタ廃止のためこれが唯一の作業領域）
     reg [DATA_W-1:0] cache_arr [0:CAC_SIZE-1];
 
-    // 命令フェッチ用（上位5bitをopcodeとしてデコード）
-    // 残りビットは将来の即値や拡張用に予約
-    wire [DATA_W-1:0] instr;
-    wire [4:0]        op;
-    assign instr = mem_rdata;
-    assign op    = instr[DATA_W-1 : DATA_W-5];
+    // 命令デコード
+    wire [DATA_W-1:0] instr = mem_rdata;
+    wire [4:0]  op    = instr[31:27];
+    wire [4:0]  dst   = instr[26:22];
+    wire [4:0]  srcA  = instr[21:17];
+    wire [4:0]  srcB  = instr[16:12];
+    wire [16:0] imm17 = instr[16:0];
 
-    assign dbg_ra = ra;
-    assign dbg_rb = rb;
-    assign dbg_pc = pc;
+    // bench.v 互換モニタ（c0, c1 の値を出す）
+    assign dbg_ra     = cache_arr[0];
+    assign dbg_rb     = cache_arr[1];
+    assign dbg_pc     = pc;
     assign dbg_halted = halted;
 
     // ------------------------------------------------------------------------
-    // 3. 割り込みブロック（別クロックドメイン）と CDC（クロック乗せ換え）
-    //    ここは極力いじらない
+    // 3. 割り込みブロック（別クロックドメイン）と CDC
     // ------------------------------------------------------------------------
     reg int_latched;
     always @(posedge clk_int or negedge rst_n) begin
         if (!rst_n)
             int_latched <= 1'b0;
         else if (int_err_raw)
-            int_latched <= 1'b1; // エラー・例外検出をラッチ
+            int_latched <= 1'b1;
         else
             int_latched <= 1'b0;
     end
 
-    // clk_sys 側への2段FFシンクロナイザ（メタスタビリティ防止）
     reg int_sync1, int_sync2;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
@@ -145,54 +146,50 @@ module n19_processor #(
         end
     end
 
-    wire int_trigger;
-    assign int_trigger = int_sync2 & int_en;
+    wire int_trigger = int_sync2 & int_en;
 
     // ------------------------------------------------------------------------
     // 4. 処理ブロック
     // ------------------------------------------------------------------------
+    integer i;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            ra          <= {DATA_W{1'b0}};
-            rb          <= {DATA_W{1'b0}};
+            for (i = 0; i < CAC_SIZE; i = i + 1)
+                cache_arr[i] <= {DATA_W{1'b0}};
             pc          <= {ADDR_W{1'b0}};
             exp_vec     <= {ADDR_W{1'b0}};
             halted      <= 1'b0;
             int_en      <= 1'b0;
             sp          <= {(SP_W+1){1'b0}};
-            state       <= ST_IFETCH; // リセット直後は 0x000 の命令待ちから開始
-            read_to_b   <= 1'b0;
+            state       <= ST_IFETCH;
+            load_dst    <= 5'd0;
             mem_read_en <= 1'b0;
             mem_we      <= 1'b0;
             mem_flush   <= 1'b0;
             mem_addr    <= {ADDR_W{1'b0}};
             mem_wdata   <= {DATA_W{1'b0}};
         end else begin
-            // 毎サイクルのデフォルト値
             mem_we    <= 1'b0;
             mem_flush <= 1'b0;
 
             case (state)
-                // --- 1clk目: 同期RAMがデータアドレスをサンプリングするのを待つ ---
+                // --- 1clk目: 同期RAMがデータアドレスをサンプリング ---
                 ST_MEM_WAIT: begin
                     mem_addr <= pc;
                     state    <= ST_RELOAD;
                 end
 
-                // --- 2clk目: データ読み出し完了（必要なら ra/rb に取り込む） ---
+                // --- 2clk目: データ読み出し結果を cache_arr[load_dst] へ ---
                 ST_RELOAD: begin
                     if (mem_read_en) begin
-                        if (read_to_b)
-                            rb <= mem_rdata;
-                        else
-                            ra <= mem_rdata;
-                        mem_read_en <= 1'b0;
+                        cache_arr[load_dst] <= mem_rdata;
+                        mem_read_en         <= 1'b0;
                     end
                     mem_addr <= pc;
                     state    <= ST_IFETCH;
                 end
 
-                // --- 3clk目: pc の命令が mem_rdata に出てくるのを待つ ---
+                // --- 3clk目: pc の命令フェッチ待ち ---
                 ST_IFETCH: begin
                     mem_addr <= pc;
                     state    <= ST_FETCH;
@@ -200,7 +197,6 @@ module n19_processor #(
 
                 // --- 通常実行（ST_FETCH） ---
                 default: begin
-                    // 例外・割り込み処理
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
                             call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, pc};
@@ -212,79 +208,94 @@ module n19_processor #(
                         mem_read_en <= 1'b0;
                         state       <= ST_IFETCH;
                     end else begin
-                        // 次命令のアドレスをセットして1clk待ちへ（二重実行・読み飛ばしを防止）
                         pc       <= pc + 1'b1;
                         mem_addr <= pc + 1'b1;
                         state    <= ST_IFETCH;
 
                         case (op)
                             // --- 演算・ビット操作 ---
-                            OP_ADD:    ra <= ra + rb;
-                            OP_SUB:    ra <= ra - rb;
-                            OP_MUL:    ra <= ra * rb;
-                            OP_DIV:    ra <= (rb != {DATA_W{1'b0}}) ? (ra / rb) : {DATA_W{1'b0}};
-                            OP_MOD:    ra <= (rb != {DATA_W{1'b0}}) ? (ra % rb) : {DATA_W{1'b0}};
-                            OP_LSHIFT: ra <= ra << rb[4:0];
-                            OP_RSHIFT: ra <= ra >> rb[4:0];
-                            OP_AND:    ra <= ra & rb;
-                            OP_OR:     ra <= ra | rb;
-                            OP_NOT:    ra <= ~ra;
-                            OP_XOR:    ra <= ra ^ rb;
+                            OP_ADD:    cache_arr[dst] <= cache_arr[srcA] + cache_arr[srcB];
+                            OP_SUB:    cache_arr[dst] <= cache_arr[srcA] - cache_arr[srcB];
+                            OP_MUL:    cache_arr[dst] <= cache_arr[srcA] * cache_arr[srcB];
+                            OP_DIV:    cache_arr[dst] <= (cache_arr[srcB] != 0) ? (cache_arr[srcA] / cache_arr[srcB]) : 0;
+                            OP_MOD:    cache_arr[dst] <= (cache_arr[srcB] != 0) ? (cache_arr[srcA] % cache_arr[srcB]) : 0;
+                            OP_LSHIFT: cache_arr[dst] <= cache_arr[srcA] << cache_arr[srcB][4:0];
+                            OP_RSHIFT: cache_arr[dst] <= cache_arr[srcA] >> cache_arr[srcB][4:0];
+                            OP_AND:    cache_arr[dst] <= cache_arr[srcA] & cache_arr[srcB];
+                            OP_OR:     cache_arr[dst] <= cache_arr[srcA] | cache_arr[srcB];
+                            OP_NOT:    cache_arr[dst] <= ~cache_arr[srcA];
+                            OP_XOR:    cache_arr[dst] <= cache_arr[srcA] ^ cache_arr[srcB];
+                            OP_INC:    cache_arr[dst] <= cache_arr[dst] + 32'd1;
+                            OP_MOV:    cache_arr[dst] <= cache_arr[srcA];
                             OP_SWAP: begin
-                                ra    <= rb;
-                                rb    <= ra;
-                                state <= ST_IFETCH;
+                                cache_arr[dst]  <= cache_arr[srcA];
+                                cache_arr[srcA] <= cache_arr[dst];
                             end
-                            OP_INC: begin
-                                ra    <= ra + 32'd1;
-                                state <= ST_IFETCH;
-                            end
+                            OP_LDI:    cache_arr[dst] <= {{(DATA_W-17){1'b0}}, imm17};
 
                             // --- 制御・ジャンプ ---
                             OP_JMP: begin
-                                pc       <= ra[ADDR_W-1:0];
-                                mem_addr <= ra[ADDR_W-1:0];
+                                pc       <= imm17[ADDR_W-1:0];
+                                mem_addr <= imm17[ADDR_W-1:0];
                             end
-                            OP_IF0: if (ra == {DATA_W{1'b0}}) begin
-                                pc       <= rb[ADDR_W-1:0];
-                                mem_addr <= rb[ADDR_W-1:0];
+                            OP_IF0: if (cache_arr[dst] == {DATA_W{1'b0}}) begin
+                                pc       <= imm17[ADDR_W-1:0];
+                                mem_addr <= imm17[ADDR_W-1:0];
                             end
 
                             // --- 割り込み制御 ---
-                            OP_SETEXP: exp_vec <= ra[ADDR_W-1:0];
+                            OP_SETEXP: exp_vec <= imm17[ADDR_W-1:0];
                             OP_CLI:    int_en  <= 1'b0;
                             OP_STI:    int_en  <= 1'b1;
                             OP_HLT: begin
                                 halted <= 1'b1;
-                                pc     <= pc; // pcを進めずにその場で止める
+                                pc     <= pc;
                                 state  <= ST_FETCH;
                             end
 
-                            // --- メモリ操作 ---
-                            OP_SETMEM: begin
-                                mem_addr  <= rb[ADDR_W-1:0];
-                                mem_wdata <= ra;
-                                mem_we    <= 1'b1;
+                            // --- メモリ書き込み ---
+                            OP_ST: begin
+                                mem_addr    <= cache_arr[dst][ADDR_W-1:0];
+                                mem_wdata   <= cache_arr[srcA];
+                                mem_we      <= 1'b1;
                                 mem_read_en <= 1'b0;
-                                state     <= ST_MEM_WAIT;
+                                state       <= ST_MEM_WAIT;
+                            end
+                            OP_ST_ABS: begin
+                                mem_addr    <= imm17[ADDR_W-1:0];
+                                mem_wdata   <= cache_arr[dst];
+                                mem_we      <= 1'b1;
+                                mem_read_en <= 1'b0;
+                                state       <= ST_MEM_WAIT;
                             end
                             OP_FLUSHMEM: mem_flush <= 1'b1;
-
-                            // --- キャッシュ（配列）操作 ---
-                            OP_SETCAC:   cache_arr[rb[CAC_IDX_W-1:0]] <= ra;
                             OP_FLUSHCAC: ;
+
+                            // --- メモリ読み出し ---
+                            OP_LD: begin
+                                mem_addr    <= imm17[ADDR_W-1:0];
+                                load_dst    <= dst;
+                                mem_read_en <= 1'b1;
+                                state       <= ST_MEM_WAIT;
+                            end
+                            OP_LD_IND: begin
+                                mem_addr    <= cache_arr[srcA][ADDR_W-1:0];
+                                load_dst    <= dst;
+                                mem_read_en <= 1'b1;
+                                state       <= ST_MEM_WAIT;
+                            end
 
                             // --- コールスタック操作 ---
                             OP_CALL: begin
                                 if (sp < STACK_DEPTH) begin
-                                    call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, (pc + {{(ADDR_W-1){1'b0}}, 1'b1})};
+                                    call_stack[sp] <= {{(DATA_W-ADDR_W){1'b0}}, (pc + 1'b1)};
                                     sp             <= sp + 1'b1;
                                 end
-                                pc       <= ra[ADDR_W-1:0];
-                                mem_addr <= ra[ADDR_W-1:0];
+                                pc       <= imm17[ADDR_W-1:0];
+                                mem_addr <= imm17[ADDR_W-1:0];
                             end
                             OP_RET: begin
-                                if (sp > {(SP_W+1){1'b0}}) begin
+                                if (sp > 0) begin
                                     sp       <= sp - 1'b1;
                                     pc       <= call_stack[sp - 1'b1][ADDR_W-1:0];
                                     mem_addr <= call_stack[sp - 1'b1][ADDR_W-1:0];
@@ -292,40 +303,22 @@ module n19_processor #(
                             end
                             OP_PUSH: begin
                                 if (sp < STACK_DEPTH) begin
-                                    call_stack[sp] <= ra;
+                                    call_stack[sp] <= cache_arr[dst];
                                     sp             <= sp + 1'b1;
                                 end
                             end
                             OP_POP: begin
-                                if (sp > {(SP_W+1){1'b0}}) begin
-                                    sp <= sp - 1'b1;
-                                    ra <= call_stack[sp - 1'b1];
+                                if (sp > 0) begin
+                                    sp             <= sp - 1'b1;
+                                    cache_arr[dst] <= call_stack[sp - 1'b1];
                                 end
                             end
                             OP_PEAK: begin
-                                if (sp > {(SP_W+1){1'b0}})
-                                    ra <= call_stack[sp - 1'b1];
+                                if (sp > 0)
+                                    cache_arr[dst] <= call_stack[sp - 1'b1];
                             end
 
-                            // --- メモリ読み出し（同期RAM用2clkウェイト） ---
-                            OP_READMA: begin
-                                mem_addr    <= rb[ADDR_W-1:0];
-                                read_to_b   <= 1'b0;
-                                mem_read_en <= 1'b1;
-                                state       <= ST_MEM_WAIT;
-                            end
-                            OP_READMB: begin
-                                mem_addr    <= ra[ADDR_W-1:0];
-                                read_to_b   <= 1'b1;
-                                mem_read_en <= 1'b1;
-                                state       <= ST_MEM_WAIT;
-                            end
-
-                            // --- キャッシュ（配列）読み出し ---
-                            OP_READCA: ra <= cache_arr[rb[CAC_IDX_W-1:0]];
-                            OP_READCB: rb <= cache_arr[ra[CAC_IDX_W-1:0]];
-
-                            default: ; // 未定義命令（改変用スロット）
+                            default: ;
                         endcase
                     end
                 end
