@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
     paths:
       - n19.v
+  workflow_dispatch:
 
 jobs:
   simulate:
