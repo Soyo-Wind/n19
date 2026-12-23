@@ -6,11 +6,13 @@ on:
     paths:
       - asm.py
       - prog.asm
+      - bench.v
   pull_request:
     branches: [ "main" ]
     paths:
       - asm.py
       - prog.asm
+      - bench.v
   workflow_dispatch:
 
 jobs:
