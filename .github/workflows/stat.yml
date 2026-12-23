@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
-      
+
       - name: Yosys
         run: |
           yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -nowidelut -json n19.json; stat" > stat.log 2>&1
@@ -29,14 +29,15 @@ jobs:
 
       - name: detect critical
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           import json
           r = json.load(open("report.json"))
           for p in r.get("critical_paths", [])[:1]:
-              print(f"from: {p[\"from\"]} -> to: {p[\"to\"]} (total: {sum(s[\"delay\"] for s in p[\"path\"]):.2f} ns)")
+              total = sum(s["delay"] for s in p["path"])
+              print(f"from: {p['from']} -> to: {p['to']} (total: {total:.2f} ns)")
               for s in p["path"][:15]:
                   print(" ", s.get("type"), s.get("net"), s.get("delay"))
-          '
+          EOF
 
       - name: Upload Reports
         if: always()
