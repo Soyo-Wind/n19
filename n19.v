@@ -104,7 +104,8 @@ module n19_processor #(
         ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
         ST_DIV      = 3'd6, // 除算・剰余（マルチサイクル 32clk）
         ST_SWAP     = 3'd7, // SWAP 2クロック目（srcA へ書き戻し）
-        ST_MUL      = 4'd8; // MUL 2クロック目（乗算実行＆書き戻し）
+        ST_MUL      = 4'd8; // MUL 2クロック目（部分積を計算＆ラッチ）
+        ST_MUL_ADD  = 4'd9; // MUL 3クロック目（部分積を加算＆書き戻し）
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
@@ -142,6 +143,11 @@ module n19_processor #(
     // MUL パイプライン用レジスタ（MUX遅延と MULT18X18D 遅延を分離）
     reg [DATA_W-1:0] mul_a;
     reg [DATA_W-1:0] mul_b;
+
+    // MUL 部分積レジスタ（MULT18X18D と CCU2C 加算チェーンを分離）
+    reg [DATA_W-1:0] mul_ll; // a_lo * b_lo（32bit）
+    reg [15:0]       mul_lh; // a_lo * b_hi（下位16bitのみ使用）
+    reg [15:0]       mul_hl; // a_hi * b_lo（下位16bitのみ使用）
 
     // マルチサイクル除算・剰余用レジスタ（DIV / MOD 共通）
     reg [5:0]        div_cnt;
@@ -230,6 +236,9 @@ module n19_processor #(
             swap_data   <= {DATA_W{1'b0}};
             mul_a       <= {DATA_W{1'b0}};
             mul_b       <= {DATA_W{1'b0}};
+            mul_ll      <= {DATA_W{1'b0}};
+            mul_lh      <= 16'd0;
+            mul_hl      <= 16'd0;
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -308,9 +317,17 @@ module n19_processor #(
                     state               <= ST_FETCH;
                 end
 
-                // --- MUL 2クロック目: ラッチ済みの入力を乗算して書き戻す ---
+                // --- MUL 2クロック目: MULT18X18D で部分積を計算してラッチ ---
                 ST_MUL: begin
-                    cache_arr[load_dst] <= mul_a * mul_b;
+                    mul_ll <= mul_a[15:0]  * mul_b[15:0];
+                    mul_lh <= mul_a[15:0]  * mul_b[31:16];
+                    mul_hl <= mul_a[31:16] * mul_b[15:0];
+                    state  <= ST_MUL_ADD;
+                end
+
+                // --- MUL 3クロック目: 部分積を加算して cache_arr に書き戻す ---
+                ST_MUL_ADD: begin
+                    cache_arr[load_dst] <= mul_ll + {mul_lh + mul_hl, 16'd0};
                     instr_addr          <= pc + 1'b1;
                     state               <= ST_FETCH;
                 end
