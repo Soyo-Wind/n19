@@ -62,7 +62,7 @@ module n19_processor #(
         OP_NOT      = 5'd9,  // c[dst] = ~c[srcA]
         OP_XOR      = 5'd10, // c[dst] = c[srcA] ^ c[srcB]
         OP_JMP      = 5'd11, // pc = imm17
-        OP_IF0      = 5'd12, // if (c[dst] == 0) pc = imm17
+        OP_IFEQ     = 5'd12, // if (c[dst] == c[srcA]) pc = imm17
         OP_SETEXP   = 5'd13, // exp_vec = imm17
         OP_ST       = 5'd14, // mem[c[dst]] = c[srcA]
         OP_LD       = 5'd15, // c[dst] = mem[imm17]
@@ -239,7 +239,7 @@ module n19_processor #(
                                 mem_addr <= imm17[ADDR_W-1:0];
                                 state    <= ST_RELOAD;
                             end
-                            OP_IF0: if (cache_arr[dst] == {DATA_W{1'b0}}) begin
+                            OP_IFEQ: if (cache_arr[dst] == cache_arr[srcA]) begin
                                 pc       <= imm17[ADDR_W-1:0];
                                 mem_addr <= imm17[ADDR_W-1:0];
                                 state    <= ST_RELOAD;
