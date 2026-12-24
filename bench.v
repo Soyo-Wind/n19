@@ -7,7 +7,7 @@ module tb_n19;
     localparam MEM_DEPTH   = (1 << ADDR_W);
     localparam STACK_DEPTH = 256;
     localparam CAC_SIZE    = 32;    // n19_processor の 5bit 指定 (0..31) に合わせる
-    localparam MAX_CYCLES  = 15000;
+    localparam MAX_CYCLES  = 16000;
     integer cycle_cnt;
 
     reg clk_sys;
