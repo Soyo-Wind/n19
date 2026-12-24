@@ -20,12 +20,12 @@ jobs:
       - name: Yosys
         run: |
           yosys -p "read_verilog n19.v; synth_ecp5 -top n19_processor -nowidelut -json n19.json; stat" > stat.log 2>&1
-          awk '/3\. Printing statistics\./{flag=1} flag' stat.log
+          awk '/3\. Printing statistics\./{flag1=1} flag1' stat.log | awk '/===/{flag2=1} flag2' | tee $GITHUB_STEP_SUMMARY
 
       - name: nextpnr
         run: |
           nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json 2>&1 |
-          grep -E "Max frequency|ERROR|Warning" || true
+          grep -E "Max frequency|ERROR|Warning" | tee -a $GITHUB_STEP_SUMMARY || true
 
       - name: detect critical
         run: |
@@ -37,7 +37,7 @@ jobs:
               print(f"from: {p['from']} -> to: {p['to']} (total: {total:.2f} ns)")
               for s in p["path"][:15]:
                   print(" ", s.get("type"), s.get("net"), s.get("delay"))
-          EOF
+          EOF | tee -a $GITHUB_STEP_SUMMARY
 
       - name: Upload Reports
         if: always()
