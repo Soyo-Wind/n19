@@ -179,6 +179,8 @@ module n19_processor #(
     // パイプラインレジスタ
     reg              exec_valid;
     reg              exec_is_alu;
+    reg              exec_is_sub; // OP_SUB かどうかの事前デコードFF
+    reg              exec_is_inc; // OP_INC かどうかの事前デコードFF
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -199,8 +201,12 @@ module n19_processor #(
     wire              alu_cin     = (exec_op == OP_SUB) ? 1'b1 : 1'b0;
     wire [DATA_W-1:0] alu_add_res = alu_a_mux + alu_b_mux + alu_cin;
 
-    // --- データフォワーディング（wb_en はワンホット state[10] + 事前デコードのみ） ---
-    wire wb_en = exec_valid && exec_is_alu && state[10];
+    // --- 32bit 加減算器 ---
+    wire [DATA_W-1:0] alu_a_mux   = exec_is_inc ? exec_dst_val : exec_a;
+    wire [DATA_W-1:0] alu_b_mux   = exec_is_inc ? 32'd1 :
+                                    exec_is_sub ? ~exec_b : exec_b;
+    wire              alu_cin     = exec_is_sub;
+    wire [DATA_W-1:0] alu_add_res = alu_a_mux + alu_b_mux + alu_cin;
 
     reg [DATA_W-1:0] wb_data;
     always @(*) begin
@@ -300,6 +306,9 @@ module n19_processor #(
             exec_b       <= {DATA_W{1'b0}};
             exec_dst_val <= {DATA_W{1'b0}};
             stk_cap_data <= {DATA_W{1'b0}};
+            exec_is_alu  <= 1'b0;
+            exec_is_sub  <= 1'b0;
+            exec_is_inc  <= 1'b0;
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -318,6 +327,8 @@ module n19_processor #(
                     exec_valid   <= 1'b1;
                     exec_is_alu  <= next_is_alu;
                     exec_op      <= op;
+                    exec_is_sub <= (op == OP_SUB);
+                    exec_is_inc <= (op == OP_INC);
                     exec_dst     <= dst;
                     exec_srcA    <= srcA;
                     exec_imm17   <= imm17;
@@ -435,6 +446,8 @@ module n19_processor #(
                         exec_valid   <= 1'b1;
                         exec_is_alu  <= next_is_alu;
                         exec_op      <= op;
+                        exec_is_sub <= (op == OP_SUB);
+                        exec_is_inc <= (op == OP_INC);
                         exec_dst     <= dst;
                         exec_srcA    <= srcA;
                         exec_imm17   <= imm17;
