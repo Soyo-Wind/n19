@@ -327,13 +327,6 @@ module n19_processor #(
                     state <= ST_LD_CAP;
                 end
 
-                // --- LD / LD_IND: data_rdata が揃ったので取り込んで先読み再開 ---
-                ST_LD_CAP: begin
-                    cache_arr[load_dst] <= data_rdata;
-                    instr_addr          <= pc + 1'b1;
-                    state               <= ST_FETCH;
-                end
-
                 // --- call_stack (BRAM): stk_raddr が BRAM に届くのを待つ ---
                 ST_STK_WAIT: begin
                     state <= ST_STK_CAP;
@@ -345,13 +338,28 @@ module n19_processor #(
                     state        <= ST_STK_WB;
                 end
 
-                // --- 2段目: ラッチ済みのデータを cache_arr や pc に書き戻す ---
+                // --- MUL 2クロック目: MULT18X18D で部分積を計算してラッチ ---
+                ST_MUL: begin
+                    mul_ll <= mul_a[15:0]  * mul_b[15:0];
+                    mul_lh <= mul_a[15:0]  * mul_b[31:16];
+                    mul_hl <= mul_a[31:16] * mul_b[15:0];
+                    state  <= ST_MUL_ADD;
+                end
+
+                // --- LD / LD_IND 完了 ---
+                ST_LD_CAP: begin
+                    cache_arr[load_dst] <= data_rdata;
+                    instr_addr          <= pc;
+                    state               <= ST_IFETCH;
+                end
+
+                // --- call_stack (POP / PEAK / RET) 完了 ---
                 ST_STK_WB: begin
                     case (stk_op)
                         STK_OP_POP, STK_OP_PEAK: begin
                             cache_arr[load_dst] <= stk_cap_data;
-                            instr_addr          <= pc + 1'b1;
-                            state               <= ST_FETCH;
+                            instr_addr          <= pc;
+                            state               <= ST_IFETCH;
                         end
                         STK_OP_RET: begin
                             pc         <= stk_cap_data[ADDR_W-1:0];
@@ -359,22 +367,22 @@ module n19_processor #(
                             state      <= ST_IFETCH;
                         end
                         default: begin
-                            instr_addr <= pc + 1'b1;
-                            state      <= ST_FETCH;
+                            instr_addr <= pc;
+                            state      <= ST_IFETCH;
                         end
                     endcase
                 end
 
-                // --- 除算・剰余（DIV / MOD 共通: 32クロック、0除算判定もここで実行） ---
+                // --- DIV / MOD 完了 ---
                 ST_DIV: begin
                     if (div_divisor == {DATA_W{1'b0}}) begin
                         cache_arr[load_dst] <= {DATA_W{1'b0}};
-                        instr_addr          <= pc + 1'b1;
-                        state               <= ST_FETCH;
+                        instr_addr          <= pc;
+                        state               <= ST_IFETCH;
                     end else if (div_cnt == 6'd0) begin
                         cache_arr[load_dst] <= div_is_mod ? div_rem : div_quot;
-                        instr_addr          <= pc + 1'b1;
-                        state               <= ST_FETCH;
+                        instr_addr          <= pc;
+                        state               <= ST_IFETCH;
                     end else begin
                         div_cnt <= div_cnt - 6'd1;
                         if (!div_sub[DATA_W]) begin
@@ -387,26 +395,18 @@ module n19_processor #(
                     end
                 end
 
-                // --- SWAP 2クロック目: 退避した元の dst を srcA に書き戻す ---
+                // --- SWAP 完了 ---
                 ST_SWAP: begin
                     cache_arr[swap_dst] <= swap_data;
-                    instr_addr          <= pc + 1'b1;
-                    state               <= ST_FETCH;
+                    instr_addr          <= pc;
+                    state               <= ST_IFETCH;
                 end
 
-                // --- MUL 2クロック目: MULT18X18D で部分積を計算してラッチ ---
-                ST_MUL: begin
-                    mul_ll <= mul_a[15:0]  * mul_b[15:0];
-                    mul_lh <= mul_a[15:0]  * mul_b[31:16];
-                    mul_hl <= mul_a[31:16] * mul_b[15:0];
-                    state  <= ST_MUL_ADD;
-                end
-
-                // --- MUL 3クロック目: 部分積を加算して cache_arr に書き戻す ---
+                // --- MUL 完了 ---
                 ST_MUL_ADD: begin
                     cache_arr[load_dst] <= mul_ll + {mul_lh + mul_hl, 16'd0};
-                    instr_addr          <= pc + 1'b1;
-                    state               <= ST_FETCH;
+                    instr_addr          <= pc;
+                    state               <= ST_IFETCH;
                 end
 
                 // --- オーバーラップ実行 (ST_EXEC: 現命令の実行 + 次命令のFETCHを同時実行) ---
