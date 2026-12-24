@@ -194,13 +194,6 @@ module n19_processor #(
     wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
     wire [DATA_W-1:0] reg_dst = cache_arr[dst];
 
-    // --- 32bit 加減算器の統合（ADD / SUB / INC を CCU2C 1セットで共有） ---
-    wire [DATA_W-1:0] alu_a_mux   = (exec_op == OP_INC) ? exec_dst_val : exec_a;
-    wire [DATA_W-1:0] alu_b_mux   = (exec_op == OP_INC) ? 32'd1 :
-                                    (exec_op == OP_SUB) ? ~exec_b : exec_b;
-    wire              alu_cin     = (exec_op == OP_SUB) ? 1'b1 : 1'b0;
-    wire [DATA_W-1:0] alu_add_res = alu_a_mux + alu_b_mux + alu_cin;
-
     // --- 32bit 加減算器 ---
     wire [DATA_W-1:0] alu_a_mux   = exec_is_inc ? exec_dst_val : exec_a;
     wire [DATA_W-1:0] alu_b_mux   = exec_is_inc ? 32'd1 :
