@@ -189,7 +189,7 @@ module n19_processor #(
     reg [DATA_W-1:0] exec_b;
     reg [DATA_W-1:0] exec_dst_val;
 
-    (* keep = "true" *) reg [DATA_W-1:0] exec_a_alu; // ALU / wb_data 専用複製
+    (* keep = "true", nomerge = "true" *) reg [DATA_W-1:0] exec_a_alu; // ALU / wb_data 専用複製
     
     // cache_arr 読み出し共通ワイヤー
     wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
