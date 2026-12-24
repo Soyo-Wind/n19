@@ -90,10 +90,10 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
     // ------------------------------------------------------------------------
-    reg [ADDR_W-1:0] pc;
-    reg [ADDR_W-1:0] exp_vec;
-    reg              int_en;
-    reg              halted;
+    reg [ADDR_W-1:0]          pc;
+    reg [ADDR_W-1:0]          exp_vec;
+    reg                       int_en;
+    (* max_fanout = 16 *) reg halted;
 
     localparam [3:0]
         ST_IFETCH   = 4'd0,  // 分岐直後・リセット直後の1clk待ち
@@ -114,6 +114,7 @@ module n19_processor #(
         STK_OP_RET  = 2'd1,
         STK_OP_PEAK = 2'd2;
 
+    (* fsm_encoding = "one-hot" *)
     reg [3:0] state;
     reg [4:0] load_dst;    // メモリ / スタック / 除算結果を書き込むキャッシュ番号
     reg [1:0] stk_op;      // スタック読み出し元の命令種別
