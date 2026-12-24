@@ -181,6 +181,7 @@ module n19_processor #(
     reg              exec_is_alu;
     reg              exec_is_sub; // OP_SUB かどうかの事前デコードFF
     reg              exec_is_inc; // OP_INC かどうかの事前デコードFF
+    reg              exec_ifeq_taken;
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -260,48 +261,49 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            pc           <= {ADDR_W{1'b0}};
-            pc_plus1     <= {{(ADDR_W-1){1'b0}}, 1'b1};
-            exp_vec      <= {ADDR_W{1'b0}};
-            halted       <= 1'b0;
-            int_en       <= 1'b0;
-            sp           <= {(SP_W+1){1'b0}};
-            state        <= ST_IFETCH;
-            load_dst     <= 5'd0;
-            stk_op       <= STK_OP_POP;
-            stk_we       <= 1'b0;
-            stk_waddr    <= {SP_W{1'b0}};
-            stk_wdata    <= {DATA_W{1'b0}};
-            stk_raddr    <= {SP_W{1'b0}};
-            div_cnt      <= 6'd0;
-            div_rem      <= {DATA_W{1'b0}};
-            div_quot     <= {DATA_W{1'b0}};
-            div_divisor  <= {DATA_W{1'b0}};
-            div_is_mod   <= 1'b0;
-            instr_addr   <= {ADDR_W{1'b0}};
-            data_addr    <= {ADDR_W{1'b0}};
-            data_wdata   <= {DATA_W{1'b0}};
-            data_we      <= 1'b0;
-            mem_flush    <= 1'b0;
-            swap_dst     <= 5'd0;
-            swap_data    <= {DATA_W{1'b0}};
-            mul_a        <= {DATA_W{1'b0}};
-            mul_b        <= {DATA_W{1'b0}};
-            mul_ll       <= {DATA_W{1'b0}};
-            mul_lh       <= 16'd0;
-            mul_hl       <= 16'd0;
-            exec_valid   <= 1'b0;
-            exec_op      <= 5'd0;
-            exec_dst     <= 5'd0;
-            exec_srcA    <= 5'd0;
-            exec_imm17   <= 17'd0;
-            exec_a       <= {DATA_W{1'b0}};
-            exec_b       <= {DATA_W{1'b0}};
-            exec_dst_val <= {DATA_W{1'b0}};
-            stk_cap_data <= {DATA_W{1'b0}};
-            exec_is_alu  <= 1'b0;
-            exec_is_sub  <= 1'b0;
-            exec_is_inc  <= 1'b0;
+            pc              <= {ADDR_W{1'b0}};
+            pc_plus1        <= {{(ADDR_W-1){1'b0}}, 1'b1};
+            exp_vec         <= {ADDR_W{1'b0}};
+            halted          <= 1'b0;
+            int_en          <= 1'b0;
+            sp              <= {(SP_W+1){1'b0}};
+            state           <= ST_IFETCH;
+            load_dst        <= 5'd0;
+            stk_op          <= STK_OP_POP;
+            stk_we          <= 1'b0;
+            stk_waddr       <= {SP_W{1'b0}};
+            stk_wdata       <= {DATA_W{1'b0}};
+            stk_raddr       <= {SP_W{1'b0}};
+            div_cnt         <= 6'd0;
+            div_rem         <= {DATA_W{1'b0}};
+            div_quot        <= {DATA_W{1'b0}};
+            div_divisor     <= {DATA_W{1'b0}};
+            div_is_mod      <= 1'b0;
+            instr_addr      <= {ADDR_W{1'b0}};
+            data_addr       <= {ADDR_W{1'b0}};
+            data_wdata      <= {DATA_W{1'b0}};
+            data_we         <= 1'b0;
+            mem_flush       <= 1'b0;
+            swap_dst        <= 5'd0;
+            swap_data       <= {DATA_W{1'b0}};
+            mul_a           <= {DATA_W{1'b0}};
+            mul_b           <= {DATA_W{1'b0}};
+            mul_ll          <= {DATA_W{1'b0}};
+            mul_lh          <= 16'd0;
+            mul_hl          <= 16'd0;
+            exec_valid      <= 1'b0;
+            exec_op         <= 5'd0;
+            exec_dst        <= 5'd0;
+            exec_srcA       <= 5'd0;
+            exec_imm17      <= 17'd0;
+            exec_a          <= {DATA_W{1'b0}};
+            exec_b          <= {DATA_W{1'b0}};
+            exec_dst_val    <= {DATA_W{1'b0}};
+            stk_cap_data    <= {DATA_W{1'b0}};
+            exec_is_alu     <= 1'b0;
+            exec_is_sub     <= 1'b0;
+            exec_is_inc     <= 1'b0;
+            exec_ifeq_taken <= 1'b0;
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -317,21 +319,22 @@ module n19_processor #(
 
                 // --- パイプライン充填: 最初の1命令目をラッチして ST_EXEC へ ---
                 ST_FETCH: begin
-                    exec_valid   <= 1'b1;
-                    exec_is_alu  <= next_is_alu;
-                    exec_op      <= op;
-                    exec_is_sub <= (op == OP_SUB);
-                    exec_is_inc <= (op == OP_INC);
-                    exec_dst     <= dst;
-                    exec_srcA    <= srcA;
-                    exec_imm17   <= imm17;
-                    exec_a       <= reg_a;
-                    exec_b       <= reg_b;
-                    exec_dst_val <= reg_dst;
-                    pc           <= pc_plus1;
-                    pc_plus1     <= pc_plus1 + 1'b1;
-                    instr_addr   <= pc_plus1 + 1'b1;
-                    state        <= ST_EXEC;
+                    exec_valid      <= 1'b1;
+                    exec_is_alu     <= next_is_alu;
+                    exec_op         <= op;
+                    exec_is_sub     <= (op == OP_SUB);
+                    exec_is_inc     <= (op == OP_INC);
+                    exec_dst        <= dst;
+                    exec_srcA       <= srcA;
+                    exec_imm17      <= imm17;
+                    exec_a          <= reg_a;
+                    exec_b          <= reg_b;
+                    exec_dst_val    <= reg_dst;
+                    exec_ifeq_taken <= (op == OP_IFEQ) && (reg_dst == reg_a);
+                    pc              <= pc_plus1;
+                    pc_plus1        <= pc_plus1 + 1'b1;
+                    instr_addr      <= pc_plus1 + 1'b1;
+                    state           <= ST_EXEC;
                 end
 
                 // --- LD / LD_IND ---
@@ -421,6 +424,7 @@ module n19_processor #(
 
                 // --- オーバーラップ実行 (ST_EXEC: EXEC + 次命令FETCHを同時実行) ---
                 default: begin
+                    exec_ifeq_taken <= (op == OP_IFEQ) && (fwd_dst == fwd_a);
                     if (int_pending) begin
                         if (sp < STACK_DEPTH) begin
                             stk_we    <= 1'b1;
@@ -504,7 +508,8 @@ module n19_processor #(
                                     exec_valid <= 1'b0;
                                     state      <= ST_IFETCH;
                                 end
-                                OP_IFEQ: if (exec_dst_val == exec_a) begin
+                                
+                                OP_IFEQ: if (exec_ifeq_taken) begin
                                     pc         <= exec_imm17[ADDR_W-1:0];
                                     pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
