@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --report report.json > nextpnr.log 2>&1
+          nextpnr-ecp5 --85k --package CABGA381 --json n19.json --out-of-context --freq 100 --report report.json > nextpnr.log 2>&1
 
           {
             echo "### nextpnr Summary"
