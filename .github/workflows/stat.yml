@@ -26,7 +26,7 @@ jobs:
           {
             echo "### Yosys Synthesis Stats"
             echo '```text'
-            awk '/3\. Printing statistics\. ===/{flag=1} flag' stat.log
+            awk '/3\. Printing statistics\./{flag=1} flag' stat.log | awk '/=== n19_processor ===/{flag=1} flag'
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
