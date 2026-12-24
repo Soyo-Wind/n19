@@ -3,7 +3,7 @@
 ; テスト内容:
 ;   1. 基本ALU演算・LDI (初期化込み)
 ;   2. OP_SWAP (2clk化) の動作確認
-;   3. OP_MUL (2clkパイプライン化) の動作確認
+;   3. OP_MUL (マルチサイクル化) の動作確認
 ;   4. OP_DIV / OP_MOD (32clkマルチサイクル化) の動作確認 + 0除算チェック
 ;   5. OP_CALL / OP_RET / OP_PUSH / OP_POP / OP_PEAK (BRAM call_stack) の動作確認
 ;   6. ループ処理 (簡易カウントダウン & 累積加算)
@@ -53,7 +53,7 @@ T2_OK:
     INC  c1
 
     ; ------------------------------------------------------------------------
-    ; Test 3: OP_MUL (2clk パイプライン化) 確認
+    ; Test 3: OP_MUL (マルチサイクル化) 確認
     ; ------------------------------------------------------------------------
     LDI  c2,  1234
     LDI  c3,  56
@@ -100,23 +100,23 @@ T4_OK:
     PEAK c4              ; c4 = 77 (sp変化なし)
     LDI  c5,  77
     IFEQ c4,  c5, T5_CALL
-    LDI  c0,  5          ; FAIL: Test 5 (PEAK)
+    LDI  c0,  51         ; FAIL: Test 5 (PEAK) -> 0x33
     JMP  END_TEST
 T5_CALL:
     CALL SUB_CALC        ; サブルーチン呼び出し (c6 = 55 + 77 + 1 = 133 を想定)
     LDI  c7,  133
     IFEQ c6,  c7, T5_POP
-    LDI  c0,  5          ; FAIL: Test 5 (CALL/RET)
+    LDI  c0,  52         ; FAIL: Test 5 (CALL/RET) -> 0x34
     JMP  END_TEST
 T5_POP:
     POP  c8              ; c8 = 77
     POP  c9              ; c9 = 55
     IFEQ c8,  c3, T5_CHK2
-    LDI  c0,  5          ; FAIL: Test 5 (POP 1)
+    LDI  c0,  53         ; FAIL: Test 5 (POP 1) -> 0x35
     JMP  END_TEST
 T5_CHK2:
     IFEQ c9,  c2, T5_OK
-    LDI  c0,  5          ; FAIL: Test 5 (POP 2)
+    LDI  c0,  54         ; FAIL: Test 5 (POP 2) -> 0x36
     JMP  END_TEST
 T5_OK:
     INC  c1
