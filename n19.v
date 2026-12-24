@@ -86,6 +86,9 @@ endmodule
 // ============================================================================
 // 1. 重い演算ユニット（同一クロック clk_sys、ce_half で 2clk = 1step 動作）
 //    担当命令: MUL, DIV, MOD, LSHIFT, RSHIFT
+// ============================================================================// ============================================================================
+// 1. 重い演算ユニット（同一クロック clk_sys、ce_half で 2clk = 1step 動作）
+//    担当命令: MUL (2step化), DIV, MOD, LSHIFT, RSHIFT
 // ============================================================================
 module n19_heavy_unit #(
     parameter DATA_W = 32
@@ -109,11 +112,12 @@ module n19_heavy_unit #(
         OP_RSHIFT = 5'd6;
 
     localparam [2:0]
-        H_IDLE  = 3'd0,
-        H_SHIFT = 3'd1,
-        H_MUL   = 3'd2,
-        H_DIV   = 3'd3,
-        H_DONE  = 3'd4;
+        H_IDLE    = 3'd0,
+        H_SHIFT   = 3'd1,
+        H_MUL     = 3'd2,
+        H_DIV     = 3'd3,
+        H_DONE    = 3'd4,
+        H_MUL_ADD = 3'd5;
 
     // 2クロックに1回だけ 1 になるイネーブル（重い演算の 1step = clk_sys の 2clk）
     reg ce_half;
@@ -129,6 +133,11 @@ module n19_heavy_unit #(
     reg [4:0]        op_lat;
     reg [DATA_W-1:0] a_lat;
     reg [DATA_W-1:0] b_lat;
+
+    // MUL 部分積パイプライン用レジスタ
+    reg [DATA_W-1:0] mul_ll;
+    reg [15:0]       mul_lh;
+    reg [15:0]       mul_hl;
 
     reg [2:0]        h_state;
     reg [5:0]        div_cnt;
@@ -182,16 +191,23 @@ module n19_heavy_unit #(
                         end
                     end
 
-                    // 2clk分の時間があるので 32bit シフトをそのまま 1step で実行可能
                     H_SHIFT: begin
                         resp_data <= (op_lat == OP_RSHIFT) ? (a_lat >> b_lat[4:0])
                                                            : (a_lat << b_lat[4:0]);
                         h_state   <= H_DONE;
                     end
 
-                    // 2clk分の時間があるので 32bit 乗算も 1step で実行可能
+                    // MUL 1ステップ目: 部分積を計算して FF にラッチ
                     H_MUL: begin
-                        resp_data <= a_lat * b_lat;
+                        mul_ll  <= a_lat[15:0]  * b_lat[15:0];
+                        mul_lh  <= a_lat[15:0]  * b_lat[31:16];
+                        mul_hl  <= a_lat[31:16] * b_lat[15:0];
+                        h_state <= H_MUL_ADD;
+                    end
+
+                    // MUL 2ステップ目: 部分積を加算して出力
+                    H_MUL_ADD: begin
+                        resp_data <= mul_ll + {mul_lh + mul_hl, 16'd0};
                         h_state   <= H_DONE;
                     end
 
