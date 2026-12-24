@@ -99,14 +99,15 @@ module n19_processor #(
         ST_IFETCH   = 4'd0,  // 分岐直後・リセット直後の1clk待ち
         ST_FETCH    = 4'd1,  // 1段目: デコード & reg_a / reg_b / reg_dst ラッチ
         ST_LD_WAIT  = 4'd2,  // data_addr が RAM にサンプリングされるのを待つ
-        ST_LD_CAP   = 4'd3,  // data_rdata を cache_arr に取り込む
+        ST_LD_CAP   = 4'd3,  // DP16KD の出力を FF にラッチ（LUT 0段）
         ST_STK_WAIT = 4'd4,  // stk_raddr が BRAM にサンプリングされるのを待つ
         ST_STK_CAP  = 4'd5,  // stk_rdata を取り込む
         ST_DIV      = 4'd6,  // 除算・剰余（マルチサイクル 32clk）
         ST_SWAP     = 4'd7,  // SWAP 2クロック目（srcA へ書き戻し）
         ST_MUL      = 4'd8,  // MUL 2クロック目（部分積を計算＆ラッチ）
         ST_MUL_ADD  = 4'd9,  // MUL 3クロック目（部分積を加算＆書き戻し）
-        ST_EXEC     = 4'd10; // 2段目: ALU実行 & 書き戻し
+        ST_EXEC     = 4'd10, // 2段目: ALU実行 & 書き戻し
+        ST_STK_WB   = 4'd11; // ラッチ済みのデータを cache_arr / pc へ書き戻す
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
@@ -127,6 +128,7 @@ module n19_processor #(
     reg [DATA_W-1:0] stk_wdata;
     reg [SP_W-1:0]   stk_raddr;
     reg [DATA_W-1:0] stk_rdata;
+    reg [DATA_W-1:0] stk_cap_data;
 
     always @(posedge clk_sys) begin
         if (stk_we)
@@ -256,6 +258,7 @@ module n19_processor #(
             exec_a       <= {DATA_W{1'b0}};
             exec_b       <= {DATA_W{1'b0}};
             exec_dst_val <= {DATA_W{1'b0}};
+            stk_cap_data <= {DATA_W{1'b0}};
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -285,17 +288,23 @@ module n19_processor #(
                     state <= ST_STK_CAP;
                 end
 
-                // --- call_stack (BRAM): stk_rdata が揃ったので反映 ---
+                // --- 1段目: DP16KD の出力をそのまま FF へ取り込む（LUT を通さない） ---
                 ST_STK_CAP: begin
+                    stk_cap_data <= stk_rdata;
+                    state        <= ST_STK_WB;
+                end
+
+                // --- 2段目: ラッチ済みのデータを cache_arr や pc に書き戻す ---
+                ST_STK_WB: begin
                     case (stk_op)
-                        STK_OP_POP, STK_OP_PEAK: begin
-                            cache_arr[load_dst] <= stk_rdata;
+                        STK_OP_POP: begin
+                            cache_arr[load_dst] <= stk_cap_data;
                             instr_addr          <= pc + 1'b1;
                             state               <= ST_FETCH;
                         end
                         STK_OP_RET: begin
-                            pc         <= stk_rdata[ADDR_W-1:0];
-                            instr_addr <= stk_rdata[ADDR_W-1:0];
+                            pc         <= stk_cap_data[ADDR_W-1:0];
+                            instr_addr <= stk_cap_data[ADDR_W-1:0];
                             state      <= ST_IFETCH;
                         end
                         default: begin
