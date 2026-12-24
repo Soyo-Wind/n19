@@ -5,6 +5,10 @@ on:
     branches: [ "main" ]
     paths:
       - n19.v
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - n19.v
   workflow_dispatch:
 
 jobs:
