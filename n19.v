@@ -293,6 +293,7 @@ module n19_processor #(
             exec_a       <= {DATA_W{1'b0}};
             exec_b       <= {DATA_W{1'b0}};
             exec_dst_val <= {DATA_W{1'b0}};
+            exec_valid   <= 1'b0;
             stk_cap_data <= {DATA_W{1'b0}};
         end else begin
             data_we   <= 1'b0;
@@ -446,13 +447,14 @@ module n19_processor #(
                                     cache_arr[exec_dst] <= wb_data;
                                 end
 
-                                // --- マルチサイクル命令（次命令を一旦フラッシュして遷移） ---
+                                // --- マルチサイクル命令（次命令を一旦フラッシュ＋pcを維持して遷移） ---
                                 OP_MUL: begin
                                     mul_a      <= exec_a;
                                     mul_b      <= exec_b;
                                     load_dst   <= exec_dst;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
-                                    instr_addr <= pc; // 戻り時に再フェッチできるよう維持
+                                    instr_addr <= pc;
                                     state      <= ST_MUL;
                                 end
                                 OP_DIV, OP_MOD: begin
@@ -462,6 +464,7 @@ module n19_processor #(
                                     div_quot    <= exec_a;
                                     div_divisor <= exec_b;
                                     div_cnt     <= 6'd32;
+                                    pc          <= pc;
                                     exec_valid  <= 1'b0;
                                     instr_addr  <= pc;
                                     state       <= ST_DIV;
@@ -470,6 +473,7 @@ module n19_processor #(
                                     cache_arr[exec_dst] <= exec_a;
                                     swap_dst            <= exec_srcA;
                                     swap_data           <= exec_dst_val;
+                                    pc                  <= pc;
                                     exec_valid          <= 1'b0;
                                     instr_addr          <= pc;
                                     state               <= ST_SWAP;
@@ -518,6 +522,7 @@ module n19_processor #(
                                 OP_LD: begin
                                     data_addr  <= exec_imm17[ADDR_W-1:0];
                                     load_dst   <= exec_dst;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_LD_WAIT;
@@ -525,6 +530,7 @@ module n19_processor #(
                                 OP_LD_IND: begin
                                     data_addr  <= exec_a[ADDR_W-1:0];
                                     load_dst   <= exec_dst;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_LD_WAIT;
@@ -547,6 +553,7 @@ module n19_processor #(
                                     sp         <= sp - 1'b1;
                                     stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                     stk_op     <= STK_OP_RET;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
@@ -562,6 +569,7 @@ module n19_processor #(
                                     stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                     load_dst   <= exec_dst;
                                     stk_op     <= STK_OP_POP;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
@@ -570,6 +578,7 @@ module n19_processor #(
                                     stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                     load_dst   <= exec_dst;
                                     stk_op     <= STK_OP_PEAK;
+                                    pc         <= pc;
                                     exec_valid <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
