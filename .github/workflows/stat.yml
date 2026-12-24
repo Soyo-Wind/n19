@@ -15,7 +15,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Yosys
         shell: bash
@@ -26,7 +26,7 @@ jobs:
           {
             echo "### Yosys Synthesis Stats"
             echo '```text'
-            awk '/=== Printing statistics\. ===/{flag=1} flag' stat.log
+            awk '/3\. Printing statistics\. ===/{flag=1} flag' stat.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -76,7 +76,7 @@ jobs:
 
       - name: Upload Reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: stats
           path: |
