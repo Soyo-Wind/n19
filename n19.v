@@ -334,7 +334,6 @@ module n19_lite_core #(
     reg              int_en;
     reg              halted;
 
-    // 10bit 手動ワンホットエンコード（MUL/DIV/SHIFT ステートが消えてスッキリ！）
     localparam [9:0]
         ST_IFETCH     = 10'b00_0000_0001,
         ST_FETCH      = 10'b00_0000_0010,
@@ -396,7 +395,6 @@ module n19_lite_core #(
     reg              exec_valid;
     reg              exec_is_alu;
     reg              exec_is_sub;
-    reg              exec_is_inc;
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -409,10 +407,8 @@ module n19_lite_core #(
     wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
     wire [DATA_W-1:0] reg_dst = cache_arr[dst];
 
-    wire [DATA_W-1:0] alu_a_mux   = exec_is_inc ? exec_dst_val : exec_a;
-    wire [DATA_W-1:0] alu_b_mux   = exec_is_inc ? 32'd1 :
-                                    exec_is_sub ? ~exec_b : exec_b;
-    wire [DATA_W-1:0] alu_add_res = alu_a_mux + alu_b_mux + exec_is_sub;
+    // ★ alu_a_mux / alu_b_mux を削除し、exec_a / exec_b を直接 CCU2C へ接続
+    wire [DATA_W-1:0] alu_add_res = exec_a + exec_b + exec_is_sub;
 
     wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
     reg [DATA_W-1:0] wb_data;
@@ -495,12 +491,13 @@ module n19_lite_core #(
                     exec_is_alu  <= next_is_alu;
                     exec_op      <= op;
                     exec_is_sub  <= (op == OP_SUB);
-                    exec_is_inc  <= (op == OP_INC);
                     exec_dst     <= dst;
                     exec_srcA    <= srcA;
                     exec_imm17   <= imm17;
-                    exec_a       <= reg_a;
-                    exec_b       <= reg_b;
+                    // ★ INC / SUB のオペランド整形をラッチ時に前倒し
+                    exec_a       <= (op == OP_INC) ? reg_dst : reg_a;
+                    exec_b       <= (op == OP_INC) ? 32'd1   :
+                                    (op == OP_SUB) ? ~reg_b  : reg_b;
                     exec_dst_val <= reg_dst;
                     pc           <= pc_plus1;
                     pc_plus1     <= pc_plus1 + 1'b1;
@@ -545,7 +542,6 @@ module n19_lite_core #(
                     state               <= ST_IFETCH;
                 end
 
-                // 重い演算ユニットの結果待ち
                 ST_HEAVY_WAIT: begin
                     if (heavy_resp_valid) begin
                         cache_arr[load_dst] <= heavy_resp_data;
@@ -573,12 +569,13 @@ module n19_lite_core #(
                         exec_is_alu  <= next_is_alu;
                         exec_op      <= op;
                         exec_is_sub  <= (op == OP_SUB);
-                        exec_is_inc  <= (op == OP_INC);
                         exec_dst     <= dst;
                         exec_srcA    <= srcA;
                         exec_imm17   <= imm17;
-                        exec_a       <= fwd_a;
-                        exec_b       <= fwd_b;
+                        // ★ INC / SUB のオペランド整形をラッチ時に前倒し
+                        exec_a       <= (op == OP_INC) ? fwd_dst : fwd_a;
+                        exec_b       <= (op == OP_INC) ? 32'd1   :
+                                        (op == OP_SUB) ? ~fwd_b  : fwd_b;
                         exec_dst_val <= fwd_dst;
                         pc           <= pc_plus1;
                         pc_plus1     <= pc_plus1 + 1'b1;
@@ -593,7 +590,6 @@ module n19_lite_core #(
                                     cache_arr[exec_dst] <= wb_data;
                                 end
 
-                                // 重い命令はすべて n19_heavy_unit へ投げる
                                 OP_MUL, OP_DIV, OP_MOD,
                                 OP_LSHIFT, OP_RSHIFT: begin
                                     heavy_req_valid <= 1'b1;
