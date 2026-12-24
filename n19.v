@@ -201,6 +201,7 @@ module n19_processor #(
     wire              alu_cin     = exec_is_sub;
     wire [DATA_W-1:0] alu_add_res = alu_a_mux + alu_b_mux + alu_cin;
 
+    wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
     reg [DATA_W-1:0] wb_data;
     always @(*) begin
         case (exec_op)
@@ -290,7 +291,6 @@ module n19_processor #(
             mul_lh       <= 16'd0;
             mul_hl       <= 16'd0;
             exec_valid   <= 1'b0;
-            exec_is_alu  <= 1'b0;
             exec_op      <= 5'd0;
             exec_dst     <= 5'd0;
             exec_srcA    <= 5'd0;
