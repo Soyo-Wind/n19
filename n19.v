@@ -181,7 +181,6 @@ module n19_processor #(
     reg              exec_is_alu;
     reg              exec_is_sub; // OP_SUB かどうかの事前デコードFF
     reg              exec_is_inc; // OP_INC かどうかの事前デコードFF
-    reg              exec_ifeq_taken;
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -306,7 +305,6 @@ module n19_processor #(
             exec_is_alu     <= 1'b0;
             exec_is_sub     <= 1'b0;
             exec_is_inc     <= 1'b0;
-            exec_ifeq_taken <= 1'b0;
         end else begin
             data_we   <= 1'b0;
             mem_flush <= 1'b0;
@@ -334,7 +332,6 @@ module n19_processor #(
                     exec_a_alu      <= reg_a;
                     exec_b          <= reg_b;
                     exec_dst_val    <= reg_dst;
-                    exec_ifeq_taken <= (op == OP_IFEQ) && (reg_dst == reg_a);
                     pc              <= pc_plus1;
                     pc_plus1        <= pc_plus1 + 1'b1;
                     instr_addr      <= pc_plus1 + 1'b1;
@@ -459,7 +456,6 @@ module n19_processor #(
                         pc_plus1     <= pc_plus1 + 1'b1;
                         instr_addr   <= pc_plus1 + 1'b1;
                         state        <= ST_EXEC;
-                        exec_ifeq_taken <= (op == OP_IFEQ) && (fwd_dst == fwd_a);
 
                         if (exec_valid) begin
                             case (exec_op)
@@ -514,7 +510,7 @@ module n19_processor #(
                                     state      <= ST_IFETCH;
                                 end
                                 
-                                OP_IFEQ: if (exec_ifeq_taken) begin
+                                OP_IFEQ: if (exec_dst_val == exec_a) begin
                                     pc         <= exec_imm17[ADDR_W-1:0];
                                     pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
