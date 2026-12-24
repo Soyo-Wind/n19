@@ -297,7 +297,7 @@ module n19_processor #(
                 // --- 2段目: ラッチ済みのデータを cache_arr や pc に書き戻す ---
                 ST_STK_WB: begin
                     case (stk_op)
-                        STK_OP_POP: begin
+                        STK_OP_POP, STK_OP_PEAK: begin
                             cache_arr[load_dst] <= stk_cap_data;
                             instr_addr          <= pc + 1'b1;
                             state               <= ST_FETCH;
