@@ -92,28 +92,29 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
-    // 13bit 手動ワンホットエンコード
-    localparam [12:0]
-        ST_IFETCH   = 13'b0_0000_0000_0001,
-        ST_FETCH    = 13'b0_0000_0000_0010,
-        ST_LD_WAIT  = 13'b0_0000_0000_0100,
-        ST_LD_CAP   = 13'b0_0000_0000_1000,
-        ST_STK_WAIT = 13'b0_0000_0001_0000,
-        ST_STK_CAP  = 13'b0_0000_0010_0000,
-        ST_DIV      = 13'b0_0000_0100_0000,
-        ST_SWAP     = 13'b0_0000_1000_0000,
-        ST_MUL      = 13'b0_0001_0000_0000,
-        ST_MUL_ADD  = 13'b0_0010_0000_0000,
-        ST_EXEC     = 13'b0_0100_0000_0000,
-        ST_STK_WB   = 13'b0_1000_0000_0000,
-        ST_HLT      = 13'b1_0000_0000_0000;
+    // 14bit 手動ワンホットエンコード（ST_SHIFT を追加）
+    localparam [13:0]
+        ST_IFETCH   = 14'b00_0000_0000_0001,
+        ST_FETCH    = 14'b00_0000_0000_0010,
+        ST_LD_WAIT  = 14'b00_0000_0000_0100,
+        ST_LD_CAP   = 14'b00_0000_0000_1000,
+        ST_STK_WAIT = 14'b00_0000_0001_0000,
+        ST_STK_CAP  = 14'b00_0000_0010_0000,
+        ST_DIV      = 14'b00_0000_0100_0000,
+        ST_SWAP     = 14'b00_0000_1000_0000,
+        ST_MUL      = 14'b00_0001_0000_0000,
+        ST_MUL_ADD  = 14'b00_0010_0000_0000,
+        ST_EXEC     = 14'b00_0100_0000_0000,
+        ST_STK_WB   = 14'b00_1000_0000_0000,
+        ST_HLT      = 14'b01_0000_0000_0000,
+        ST_SHIFT    = 14'b10_0000_0000_0000;
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
         STK_OP_RET  = 2'd1,
         STK_OP_PEAK = 2'd2;
 
-    reg [12:0] state;
+    reg [13:0] state;
     reg [4:0]  load_dst;
     reg [1:0]  stk_op;
 
@@ -142,6 +143,12 @@ module n19_processor #(
     reg [4:0]        swap_dst;
     reg [DATA_W-1:0] swap_data;
 
+    // SHIFT 用一時レジスタ（LSHIFT / RSHIFT マルチサイクル化）
+    reg [4:0]        shift_dst;
+    reg              shift_is_right;
+    reg [DATA_W-1:0] shift_a;
+    reg [4:0]        shift_amt;
+
     // MUL パイプライン用レジスタ
     reg [DATA_W-1:0] mul_a;
     reg [DATA_W-1:0] mul_b;
@@ -167,13 +174,12 @@ module n19_processor #(
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
 
-    // FETCH段での事前デコード（OP_SWAPはフラッシュされるため除外）
+    // FETCH段での事前デコード（LSHIFT/RSHIFT/SWAP はマルチサイクル化のため除外）
     wire next_is_alu = (
-        op == OP_ADD    || op == OP_SUB    ||
-        op == OP_LSHIFT || op == OP_RSHIFT ||
-        op == OP_AND    || op == OP_OR     ||
-        op == OP_NOT    || op == OP_XOR    ||
-        op == OP_INC    || op == OP_MOV    ||
+        op == OP_ADD || op == OP_SUB ||
+        op == OP_AND || op == OP_OR  ||
+        op == OP_NOT || op == OP_XOR ||
+        op == OP_INC || op == OP_MOV ||
         op == OP_LDI
     );
 
@@ -209,8 +215,6 @@ module n19_processor #(
     always @(*) begin
         case (exec_op)
             OP_ADD, OP_SUB, OP_INC: wb_data = alu_add_res;
-            OP_LSHIFT:              wb_data = exec_a_alu << exec_b[4:0];
-            OP_RSHIFT:              wb_data = exec_a_alu >> exec_b[4:0];
             OP_AND:                 wb_data = exec_a_alu & exec_b;
             OP_OR:                  wb_data = exec_a_alu | exec_b;
             OP_NOT:                 wb_data = ~exec_a_alu;
@@ -263,7 +267,7 @@ module n19_processor #(
     end
 
     // ------------------------------------------------------------------------
-    // 4. 処理ブロック（制御系のみリセットして rst_n ファンアウトを削減）
+    // 4. 処理ブロック（制御系のみリセット）
     // ------------------------------------------------------------------------
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
@@ -382,6 +386,14 @@ module n19_processor #(
                     state               <= ST_IFETCH;
                 end
 
+                // --- LSHIFT / RSHIFT 2クロック目 ---
+                ST_SHIFT: begin
+                    cache_arr[shift_dst] <= shift_is_right ? (shift_a >> shift_amt)
+                                                           : (shift_a << shift_amt);
+                    instr_addr           <= pc;
+                    state                <= ST_IFETCH;
+                end
+
                 // --- MUL 2クロック目 ---
                 ST_MUL: begin
                     mul_ll <= mul_a[15:0]  * mul_b[15:0];
@@ -440,12 +452,27 @@ module n19_processor #(
 
                         if (exec_valid) begin
                             case (exec_op)
-                                OP_ADD, OP_SUB, OP_LSHIFT, OP_RSHIFT,
+                                // --- 1clk ALU（シフタ除外済みで超軽量） ---
+                                OP_ADD, OP_SUB,
                                 OP_AND, OP_OR, OP_NOT, OP_XOR,
                                 OP_INC, OP_MOV, OP_LDI: begin
                                     cache_arr[exec_dst] <= wb_data;
                                 end
 
+                                // --- シフト命令（2clk化） ---
+                                OP_LSHIFT, OP_RSHIFT: begin
+                                    shift_dst      <= exec_dst;
+                                    shift_is_right <= (exec_op == OP_RSHIFT);
+                                    shift_a        <= exec_a_alu;
+                                    shift_amt      <= exec_b[4:0];
+                                    pc             <= pc;
+                                    pc_plus1       <= pc_plus1;
+                                    exec_valid     <= 1'b0;
+                                    instr_addr     <= pc;
+                                    state          <= ST_SHIFT;
+                                end
+
+                                // --- その他マルチサイクル命令 ---
                                 OP_MUL: begin
                                     mul_a      <= exec_a;
                                     mul_b      <= exec_b;
