@@ -96,16 +96,17 @@ module n19_processor #(
     reg              halted;
 
     localparam [3:0]
-        ST_IFETCH   = 3'd0, // 分岐直後・リセット直後の1clk待ち
-        ST_FETCH    = 3'd1, // 通常実行
-        ST_LD_WAIT  = 3'd2, // data_addr が RAM にサンプリングされるのを待つ
-        ST_LD_CAP   = 3'd3, // data_rdata を cache_arr に取り込む
-        ST_STK_WAIT = 3'd4, // stk_raddr が BRAM にサンプリングされるのを待つ
-        ST_STK_CAP  = 3'd5, // stk_rdata を取り込む
-        ST_DIV      = 3'd6, // 除算・剰余（マルチサイクル 32clk）
-        ST_SWAP     = 3'd7, // SWAP 2クロック目（srcA へ書き戻し）
-        ST_MUL      = 4'd8, // MUL 2クロック目（部分積を計算＆ラッチ）
-        ST_MUL_ADD  = 4'd9; // MUL 3クロック目（部分積を加算＆書き戻し）
+        ST_IFETCH   = 3'd0,  // 分岐直後・リセット直後の1clk待ち
+        ST_FETCH    = 3'd1,  // 1段目: デコード & reg_a / reg_b / reg_dst ラッチ
+        ST_LD_WAIT  = 3'd2,  // data_addr が RAM にサンプリングされるのを待つ
+        ST_LD_CAP   = 3'd3,  // data_rdata を cache_arr に取り込む
+        ST_STK_WAIT = 3'd4,  // stk_raddr が BRAM にサンプリングされるのを待つ
+        ST_STK_CAP  = 3'd5,  // stk_rdata を取り込む
+        ST_DIV      = 3'd6,  // 除算・剰余（マルチサイクル 32clk）
+        ST_SWAP     = 3'd7,  // SWAP 2クロック目（srcA へ書き戻し）
+        ST_MUL      = 4'd8,  // MUL 2クロック目（部分積を計算＆ラッチ）
+        ST_MUL_ADD  = 4'd9,  // MUL 3クロック目（部分積を加算＆書き戻し）
+        ST_EXEC     = 4'd10; // 2段目: ALU実行 & 書き戻し
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
@@ -167,6 +168,15 @@ module n19_processor #(
     wire [4:0]  srcA  = instr[21:17];
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
+
+    // パイプラインレジスタ（ST_FETCH -> ST_EXEC 間を FF で分離）
+    reg [5:0]        exec_op;
+    reg [4:0]        exec_dst;
+    reg [4:0]        exec_srcA;
+    reg [16:0]       exec_imm17;
+    reg [DATA_W-1:0] exec_a;
+    reg [DATA_W-1:0] exec_b;
+    reg [DATA_W-1:0] exec_dst_val;
 
     // cache_arr 読み出し共通ワイヤー（読み出しポートの整理・MUX共有用）
     wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
@@ -332,7 +342,19 @@ module n19_processor #(
                     state               <= ST_FETCH;
                 end
 
-                // --- 通常実行（ST_FETCH: instr_rdata には ram[pc] が揃っている） ---
+                // --- 1段目: レジスタ読み出しとデコード結果をラッチ ---
+                ST_FETCH: begin
+                    exec_op      <= op;
+                    exec_dst     <= dst;
+                    exec_srcA    <= srcA;
+                    exec_imm17   <= imm17;
+                    exec_a       <= reg_a;
+                    exec_b       <= reg_b;
+                    exec_dst_val <= reg_dst;
+                    state        <= ST_EXEC;
+                end
+
+                // --- 通常実行 ---
                 default: begin
                     if (int_trigger) begin
                         if (sp < STACK_DEPTH) begin
