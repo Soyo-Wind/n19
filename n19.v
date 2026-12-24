@@ -48,10 +48,6 @@ module n19_processor #(
 
     // ------------------------------------------------------------------------
     // 1. 命令セット（32bit固定長・限定CISC）
-    //    [31:27] op (5b)
-    //    [26:22] dst (5b)
-    //    [21:17] srcA (5b)
-    //    [16:12] srcB (5b)  /  [16:0] imm17 (17b)
     // ------------------------------------------------------------------------
     localparam [4:0]
         OP_ADD      = 5'd0,  // c[dst] = c[srcA] + c[srcB]
@@ -90,34 +86,34 @@ module n19_processor #(
     // ------------------------------------------------------------------------
     // 2. 内部レジスタ・メモリ系
     // ------------------------------------------------------------------------
-    reg [ADDR_W-1:0]          pc;
-    reg [ADDR_W-1:0]          exp_vec;
-    reg                       int_en;
-    (* max_fanout = 16 *) reg halted;
+    reg [ADDR_W-1:0] pc;
+    reg [ADDR_W-1:0] exp_vec;
+    reg              int_en;
+    reg              halted;
 
-    localparam [3:0]
-        ST_IFETCH   = 4'd0,  // 分岐直後・リセット直後の1clk待ち
-        ST_FETCH    = 4'd1,  // 1段目: デコード & reg_a / reg_b / reg_dst ラッチ
-        ST_LD_WAIT  = 4'd2,  // data_addr が RAM にサンプリングされるのを待つ
-        ST_LD_CAP   = 4'd3,  // DP16KD の出力を FF にラッチ（LUT 0段）
-        ST_STK_WAIT = 4'd4,  // stk_raddr が BRAM にサンプリングされるのを待つ
-        ST_STK_CAP  = 4'd5,  // stk_rdata を取り込む
-        ST_DIV      = 4'd6,  // 除算・剰余（マルチサイクル 32clk）
-        ST_SWAP     = 4'd7,  // SWAP 2クロック目（srcA へ書き戻し）
-        ST_MUL      = 4'd8,  // MUL 2クロック目（部分積を計算＆ラッチ）
-        ST_MUL_ADD  = 4'd9,  // MUL 3クロック目（部分積を加算＆書き戻し）
-        ST_EXEC     = 4'd10, // 2段目: ALU実行 & 書き戻し
-        ST_STK_WB   = 4'd11; // ラッチ済みのデータを cache_arr / pc へ書き戻す
+    // 12bit 手動ワンホットエンコード（Yosys の属性解釈に依存せず LUT 0段化）
+    localparam [11:0]
+        ST_IFETCH   = 12'b0000_0000_0001, // 分岐直後・リセット直後の1clk待ち
+        ST_FETCH    = 12'b0000_0000_0010, // パイプライン充填
+        ST_LD_WAIT  = 12'b0000_0000_0100, // data_addr が RAM にサンプリングされるのを待つ
+        ST_LD_CAP   = 12'b0000_0000_1000, // DP16KD の出力を FF にラッチ
+        ST_STK_WAIT = 12'b0000_0001_0000, // stk_raddr が BRAM にサンプリングされるのを待つ
+        ST_STK_CAP  = 12'b0000_0010_0000, // stk_rdata を FF に取り込む
+        ST_DIV      = 12'b0000_0100_0000, // 除算・剰余（マルチサイクル 32clk）
+        ST_SWAP     = 12'b0000_1000_0000, // SWAP 2クロック目
+        ST_MUL      = 12'b0001_0000_0000, // MUL 2クロック目
+        ST_MUL_ADD  = 12'b0010_0000_0000, // MUL 3クロック目
+        ST_EXEC     = 12'b0100_0000_0000, // オーバーラップ実行 (state[10])
+        ST_STK_WB   = 12'b1000_0000_0000; // ラッチ済みデータを cache_arr / pc へ書き戻す
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
         STK_OP_RET  = 2'd1,
         STK_OP_PEAK = 2'd2;
 
-    (* fsm_encoding = "one-hot" *)
-    reg [3:0] state;
-    reg [4:0] load_dst;    // メモリ / スタック / 除算結果を書き込むキャッシュ番号
-    reg [1:0] stk_op;      // スタック読み出し元の命令種別
+    reg [11:0] state;
+    reg [4:0]  load_dst;    // メモリ / スタック / 除算結果を書き込むキャッシュ番号
+    reg [1:0]  stk_op;      // スタック読み出し元の命令種別
 
     // コールスタック（BRAM 推論用: 同期ライト / 同期リード）
     (* ram_style = "block" *)
@@ -140,27 +136,24 @@ module n19_processor #(
     // キャッシュ配列（レジスタ廃止用）
     reg [DATA_W-1:0] cache_arr [0:CAC_SIZE-1];
 
-    // SWAP 用一時レジスタ（1クロック2ポートライト廃止用）
+    // SWAP 用一時レジスタ
     reg [4:0]        swap_dst;
     reg [DATA_W-1:0] swap_data;
 
-    // MUL パイプライン用レジスタ（MUX遅延と MULT18X18D 遅延を分離）
+    // MUL パイプライン用レジスタ
     reg [DATA_W-1:0] mul_a;
     reg [DATA_W-1:0] mul_b;
+    reg [DATA_W-1:0] mul_ll;
+    reg [15:0]       mul_lh;
+    reg [15:0]       mul_hl;
 
-    // MUL 部分積レジスタ（MULT18X18D と CCU2C 加算チェーンを分離）
-    reg [DATA_W-1:0] mul_ll; // a_lo * b_lo（32bit）
-    reg [15:0]       mul_lh; // a_lo * b_hi（下位16bitのみ使用）
-    reg [15:0]       mul_hl; // a_hi * b_lo（下位16bitのみ使用）
-
-    // マルチサイクル除算・剰余用レジスタ（DIV / MOD 共通）
+    // マルチサイクル除算・剰余用レジスタ
     reg [5:0]        div_cnt;
     reg [DATA_W-1:0] div_rem;
     reg [DATA_W-1:0] div_quot;
     reg [DATA_W-1:0] div_divisor;
     reg              div_is_mod;
 
-    // 1ステップ分のシフト＆減算（32bit減算器 1個のみ）
     wire [DATA_W-1:0] div_rem_next = {div_rem[DATA_W-2:0], div_quot[DATA_W-1]};
     wire [DATA_W:0]   div_sub      = {1'b0, div_rem_next} - {1'b0, div_divisor};
 
@@ -172,7 +165,9 @@ module n19_processor #(
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
 
-    // パイプラインレジスタ（ST_FETCH -> ST_EXEC 間を FF で分離）
+    // パイプラインレジスタ（ST_FETCH -> ST_EXEC）
+    reg              exec_valid;
+    reg              exec_is_alu;
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -180,11 +175,8 @@ module n19_processor #(
     reg [DATA_W-1:0] exec_a;
     reg [DATA_W-1:0] exec_b;
     reg [DATA_W-1:0] exec_dst_val;
-    reg              exec_valid; // EXEC段の命令が有効か否か（分岐フラッシュ用）
-    reg              exec_is_alu; // 1clk ALU（フォワーディング対象）かどうかの事前デコードFF
 
-
-    // 組み合わせワイヤー（FETCH段の op から判定）
+    // FETCH段での事前デコード（1clk ALU / フォワーディング対象か）
     wire next_is_alu = (
         op == OP_ADD    || op == OP_SUB    ||
         op == OP_LSHIFT || op == OP_RSHIFT ||
@@ -193,7 +185,14 @@ module n19_processor #(
         op == OP_INC    || op == OP_MOV    ||
         op == OP_LDI    || op == OP_SWAP
     );
-    wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
+
+    // cache_arr 読み出し共通ワイヤー
+    wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
+    wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
+    wire [DATA_W-1:0] reg_dst = cache_arr[dst];
+
+    // データフォワーディング（ワンホット state[10] を直接参照）
+    wire wb_en = exec_valid && exec_is_alu && state[10];
 
     reg [DATA_W-1:0] wb_data;
     always @(*) begin
@@ -214,17 +213,11 @@ module n19_processor #(
         endcase
     end
 
-    // フォワーディング後の読み出し値（ST_FETCH時にラッチする値）
     wire [DATA_W-1:0] fwd_a   = (wb_en && (srcA == exec_dst)) ? wb_data : reg_a;
     wire [DATA_W-1:0] fwd_b   = (wb_en && (srcB == exec_dst)) ? wb_data : reg_b;
     wire [DATA_W-1:0] fwd_dst = (wb_en && (dst  == exec_dst)) ? wb_data : reg_dst;
 
-    // cache_arr 読み出し共通ワイヤー（読み出しポートの整理・MUX共有用）
-    wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
-    wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
-    wire [DATA_W-1:0] reg_dst = cache_arr[dst];
-
-    // bench.v 互換モニタ（c0, c1 の値を出す）
+    // bench.v 互換モニタ
     assign dbg_ra     = cache_arr[0];
     assign dbg_rb     = cache_arr[1];
     assign dbg_pc     = pc;
@@ -244,17 +237,18 @@ module n19_processor #(
     end
 
     reg int_sync1, int_sync2;
+    reg int_pending;
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            int_sync1 <= 1'b0;
-            int_sync2 <= 1'b0;
+            int_sync1   <= 1'b0;
+            int_sync2   <= 1'b0;
+            int_pending <= 1'b0;
         end else begin
-            int_sync1 <= int_latched;
-            int_sync2 <= int_sync1;
+            int_sync1   <= int_latched;
+            int_sync2   <= int_sync1;
+            int_pending <= int_sync2 & int_en;
         end
     end
-
-    wire int_trigger = int_sync2 & int_en;
 
     // ------------------------------------------------------------------------
     // 4. 処理ブロック
@@ -290,6 +284,8 @@ module n19_processor #(
             mul_ll       <= {DATA_W{1'b0}};
             mul_lh       <= 16'd0;
             mul_hl       <= 16'd0;
+            exec_valid   <= 1'b0;
+            exec_is_alu  <= 1'b0;
             exec_op      <= 5'd0;
             exec_dst     <= 5'd0;
             exec_srcA    <= 5'd0;
@@ -297,7 +293,6 @@ module n19_processor #(
             exec_a       <= {DATA_W{1'b0}};
             exec_b       <= {DATA_W{1'b0}};
             exec_dst_val <= {DATA_W{1'b0}};
-            exec_valid   <= 1'b0;
             stk_cap_data <= {DATA_W{1'b0}};
         end else begin
             data_we   <= 1'b0;
@@ -315,6 +310,7 @@ module n19_processor #(
                 // --- パイプライン充填: 最初の1命令目をラッチして ST_EXEC へ ---
                 ST_FETCH: begin
                     exec_valid   <= 1'b1;
+                    exec_is_alu  <= next_is_alu;
                     exec_op      <= op;
                     exec_dst     <= dst;
                     exec_srcA    <= srcA;
@@ -332,33 +328,25 @@ module n19_processor #(
                     state <= ST_LD_CAP;
                 end
 
-                // --- call_stack (BRAM): stk_raddr が BRAM に届くのを待つ ---
-                ST_STK_WAIT: begin
-                    state <= ST_STK_CAP;
-                end
-
-                // --- 1段目: DP16KD の出力をそのまま FF へ取り込む（LUT を通さない） ---
-                ST_STK_CAP: begin
-                    stk_cap_data <= stk_rdata;
-                    state        <= ST_STK_WB;
-                end
-
-                // --- MUL 2クロック目: MULT18X18D で部分積を計算してラッチ ---
-                ST_MUL: begin
-                    mul_ll <= mul_a[15:0]  * mul_b[15:0];
-                    mul_lh <= mul_a[15:0]  * mul_b[31:16];
-                    mul_hl <= mul_a[31:16] * mul_b[15:0];
-                    state  <= ST_MUL_ADD;
-                end
-
-                // --- LD / LD_IND 完了 ---
+                // --- LD / LD_IND: data_rdata が揃ったので取り込んで再開 ---
                 ST_LD_CAP: begin
                     cache_arr[load_dst] <= data_rdata;
                     instr_addr          <= pc;
                     state               <= ST_IFETCH;
                 end
 
-                // --- call_stack (POP / PEAK / RET) 完了 ---
+                // --- call_stack (BRAM): stk_raddr が BRAM に届くのを待つ ---
+                ST_STK_WAIT: begin
+                    state <= ST_STK_CAP;
+                end
+
+                // --- 1段目: DP16KD の出力をそのまま FF へ取り込む ---
+                ST_STK_CAP: begin
+                    stk_cap_data <= stk_rdata;
+                    state        <= ST_STK_WB;
+                end
+
+                // --- 2段目: ラッチ済みのデータを cache_arr や pc に書き戻す ---
                 ST_STK_WB: begin
                     case (stk_op)
                         STK_OP_POP, STK_OP_PEAK: begin
@@ -378,7 +366,7 @@ module n19_processor #(
                     endcase
                 end
 
-                // --- DIV / MOD 完了 ---
+                // --- 除算・剰余（DIV / MOD 共通: 32クロック） ---
                 ST_DIV: begin
                     if (div_divisor == {DATA_W{1'b0}}) begin
                         cache_arr[load_dst] <= {DATA_W{1'b0}};
@@ -400,23 +388,31 @@ module n19_processor #(
                     end
                 end
 
-                // --- SWAP 完了 ---
+                // --- SWAP 2クロック目 ---
                 ST_SWAP: begin
                     cache_arr[swap_dst] <= swap_data;
                     instr_addr          <= pc;
                     state               <= ST_IFETCH;
                 end
 
-                // --- MUL 完了 ---
+                // --- MUL 2クロック目 ---
+                ST_MUL: begin
+                    mul_ll <= mul_a[15:0]  * mul_b[15:0];
+                    mul_lh <= mul_a[15:0]  * mul_b[31:16];
+                    mul_hl <= mul_a[31:16] * mul_b[15:0];
+                    state  <= ST_MUL_ADD;
+                end
+
+                // --- MUL 3クロック目 ---
                 ST_MUL_ADD: begin
                     cache_arr[load_dst] <= mul_ll + {mul_lh + mul_hl, 16'd0};
                     instr_addr          <= pc;
                     state               <= ST_IFETCH;
                 end
 
-                // --- オーバーラップ実行 (ST_EXEC: 現命令の実行 + 次命令のFETCHを同時実行) ---
+                // --- オーバーラップ実行 (ST_EXEC) ---
                 default: begin
-                    if (int_trigger) begin
+                    if (int_pending) begin
                         if (sp < STACK_DEPTH) begin
                             stk_we    <= 1'b1;
                             stk_waddr <= sp[SP_W-1:0];
@@ -429,8 +425,8 @@ module n19_processor #(
                         exec_valid <= 1'b0;
                         state      <= ST_IFETCH;
                     end else begin
-                        // 次命令を同時にラッチ（フォワーディング適用）
                         exec_valid   <= 1'b1;
+                        exec_is_alu  <= next_is_alu;
                         exec_op      <= op;
                         exec_dst     <= dst;
                         exec_srcA    <= srcA;
@@ -440,18 +436,18 @@ module n19_processor #(
                         exec_dst_val <= fwd_dst;
                         pc           <= pc + 1'b1;
                         instr_addr   <= pc + 2'd2;
-                        state        <= ST_EXEC; // 基本は毎クロック ST_EXEC に留まる
+                        state        <= ST_EXEC;
 
                         if (exec_valid) begin
                             case (exec_op)
-                                // --- 1clk ALU（wb_data を流用） ---
+                                // --- 1clk ALU ---
                                 OP_ADD, OP_SUB, OP_LSHIFT, OP_RSHIFT,
                                 OP_AND, OP_OR, OP_NOT, OP_XOR,
                                 OP_INC, OP_MOV, OP_LDI: begin
                                     cache_arr[exec_dst] <= wb_data;
                                 end
 
-                                // --- マルチサイクル命令（次命令を一旦フラッシュ＋pcを維持して遷移） ---
+                                // --- マルチサイクル命令 ---
                                 OP_MUL: begin
                                     mul_a      <= exec_a;
                                     mul_b      <= exec_b;
@@ -483,7 +479,7 @@ module n19_processor #(
                                     state               <= ST_SWAP;
                                 end
 
-                                // --- 分岐・ジャンプ（成立時のみフラッシュ） ---
+                                // --- 分岐・ジャンプ ---
                                 OP_JMP: begin
                                     pc         <= exec_imm17[ADDR_W-1:0];
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
