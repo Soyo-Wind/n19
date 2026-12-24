@@ -180,16 +180,19 @@ module n19_processor #(
     reg [DATA_W-1:0] exec_b;
     reg [DATA_W-1:0] exec_dst_val;
     reg              exec_valid; // EXEC段の命令が有効か否か（分岐フラッシュ用）
+    reg              exec_is_alu; // 1clk ALU（フォワーディング対象）かどうかの事前デコードFF
 
-    // --- データフォワーディング（EXEC段の書き込み結果をFETCH段へバイパス） ---
-    wire wb_en = (state == ST_EXEC) && exec_valid && !int_trigger && (
-        exec_op == OP_ADD    || exec_op == OP_SUB    ||
-        exec_op == OP_LSHIFT || exec_op == OP_RSHIFT ||
-        exec_op == OP_AND    || exec_op == OP_OR     ||
-        exec_op == OP_NOT    || exec_op == OP_XOR    ||
-        exec_op == OP_INC    || exec_op == OP_MOV    ||
-        exec_op == OP_LDI    || exec_op == OP_SWAP
+
+    // 組み合わせワイヤー（FETCH段の op から判定）
+    wire next_is_alu = (
+        op == OP_ADD    || op == OP_SUB    ||
+        op == OP_LSHIFT || op == OP_RSHIFT ||
+        op == OP_AND    || op == OP_OR     ||
+        op == OP_NOT    || op == OP_XOR    ||
+        op == OP_INC    || op == OP_MOV    ||
+        op == OP_LDI    || op == OP_SWAP
     );
+    wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
 
     reg [DATA_W-1:0] wb_data;
     always @(*) begin
