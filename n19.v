@@ -190,6 +190,8 @@ module n19_processor #(
     reg [DATA_W-1:0] exec_b;
     reg [DATA_W-1:0] exec_dst_val;
 
+    (* keep = "true" *) reg [DATA_W-1:0] exec_a_alu; // ALU / wb_data 専用複製
+    
     // cache_arr 読み出し共通ワイヤー
     wire [DATA_W-1:0] reg_a   = cache_arr[srcA];
     wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
@@ -207,15 +209,15 @@ module n19_processor #(
     always @(*) begin
         case (exec_op)
             OP_ADD, OP_SUB, OP_INC: wb_data = alu_add_res;
-            OP_LSHIFT:              wb_data = exec_a << exec_b[4:0];
-            OP_RSHIFT:              wb_data = exec_a >> exec_b[4:0];
-            OP_AND:                 wb_data = exec_a & exec_b;
-            OP_OR:                  wb_data = exec_a | exec_b;
-            OP_NOT:                 wb_data = ~exec_a;
-            OP_XOR:                 wb_data = exec_a ^ exec_b;
-            OP_MOV:                 wb_data = exec_a;
+            OP_LSHIFT:              wb_data = exec_a_alu << exec_b[4:0];
+            OP_RSHIFT:              wb_data = exec_a_alu >> exec_b[4:0];
+            OP_AND:                 wb_data = exec_a_alu & exec_b;
+            OP_OR:                  wb_data = exec_a_alu | exec_b;
+            OP_NOT:                 wb_data = ~exec_a_alu;
+            OP_XOR:                 wb_data = exec_a_alu ^ exec_b;
+            OP_MOV:                 wb_data = exec_a_alu;
             OP_LDI:                 wb_data = {{(DATA_W-17){1'b0}}, exec_imm17};
-            OP_SWAP:                wb_data = exec_a;
+            OP_SWAP:                wb_data = exec_a_alu;
             default:                wb_data = {DATA_W{1'b0}};
         endcase
     end
@@ -297,6 +299,7 @@ module n19_processor #(
             exec_srcA       <= 5'd0;
             exec_imm17      <= 17'd0;
             exec_a          <= {DATA_W{1'b0}};
+            exec_a_alu      <= {DATA_W{1'b0}};
             exec_b          <= {DATA_W{1'b0}};
             exec_dst_val    <= {DATA_W{1'b0}};
             stk_cap_data    <= {DATA_W{1'b0}};
@@ -328,6 +331,7 @@ module n19_processor #(
                     exec_srcA       <= srcA;
                     exec_imm17      <= imm17;
                     exec_a          <= reg_a;
+                    exec_a_alu      <= reg_a;
                     exec_b          <= reg_b;
                     exec_dst_val    <= reg_dst;
                     exec_ifeq_taken <= (op == OP_IFEQ) && (reg_dst == reg_a);
@@ -424,7 +428,6 @@ module n19_processor #(
 
                 // --- オーバーラップ実行 (ST_EXEC: EXEC + 次命令FETCHを同時実行) ---
                 default: begin
-                    exec_ifeq_taken <= (op == OP_IFEQ) && (fwd_dst == fwd_a);
                     if (int_pending) begin
                         if (sp < STACK_DEPTH) begin
                             stk_we    <= 1'b1;
@@ -449,12 +452,14 @@ module n19_processor #(
                         exec_srcA    <= srcA;
                         exec_imm17   <= imm17;
                         exec_a       <= fwd_a;
+                        exec_a_alu   <= fwd_a;
                         exec_b       <= fwd_b;
                         exec_dst_val <= fwd_dst;
                         pc           <= pc_plus1;
                         pc_plus1     <= pc_plus1 + 1'b1;
                         instr_addr   <= pc_plus1 + 1'b1;
                         state        <= ST_EXEC;
+                        exec_ifeq_taken <= (op == OP_IFEQ) && (fwd_dst == fwd_a);
 
                         if (exec_valid) begin
                             case (exec_op)
