@@ -92,27 +92,28 @@ module n19_processor #(
     reg              int_en;
     reg              halted;
 
-    // 12bit 手動ワンホットエンコード
-    localparam [11:0]
-        ST_IFETCH   = 12'b0000_0000_0001,
-        ST_FETCH    = 12'b0000_0000_0010,
-        ST_LD_WAIT  = 12'b0000_0000_0100,
-        ST_LD_CAP   = 12'b0000_0000_1000,
-        ST_STK_WAIT = 12'b0000_0001_0000,
-        ST_STK_CAP  = 12'b0000_0010_0000,
-        ST_DIV      = 12'b0000_0100_0000,
-        ST_SWAP     = 12'b0000_1000_0000,
-        ST_MUL      = 12'b0001_0000_0000,
-        ST_MUL_ADD  = 12'b0010_0000_0000,
-        ST_EXEC     = 12'b0100_0000_0000,
-        ST_STK_WB   = 12'b1000_0000_0000;
+    // 13bit 手動ワンホットエンコード（ST_HLT を追加して halted 判定を制御パスから分離）
+    localparam [12:0]
+        ST_IFETCH   = 13'b0_0000_0000_0001,
+        ST_FETCH    = 13'b0_0000_0000_0010,
+        ST_LD_WAIT  = 13'b0_0000_0000_0100,
+        ST_LD_CAP   = 13'b0_0000_0000_1000,
+        ST_STK_WAIT = 13'b0_0000_0001_0000,
+        ST_STK_CAP  = 13'b0_0000_0010_0000,
+        ST_DIV      = 13'b0_0000_0100_0000,
+        ST_SWAP     = 13'b0_0000_1000_0000,
+        ST_MUL      = 13'b0_0001_0000_0000,
+        ST_MUL_ADD  = 13'b0_0010_0000_0000,
+        ST_EXEC     = 13'b0_0100_0000_0000,
+        ST_STK_WB   = 13'b0_1000_0000_0000,
+        ST_HLT      = 13'b1_0000_0000_0000;
 
     localparam [1:0]
         STK_OP_POP  = 2'd0,
         STK_OP_RET  = 2'd1,
         STK_OP_PEAK = 2'd2;
 
-    reg [11:0] state;
+    reg [12:0] state;
     reg [4:0]  load_dst;
     reg [1:0]  stk_op;
 
@@ -231,7 +232,7 @@ module n19_processor #(
     assign dbg_halted = halted;
 
     // ------------------------------------------------------------------------
-    // 3. 割り込みブロック（別クロックドメイン）と CDC（ファンアウト分散用複製）
+    // 3. 割り込みブロック（別クロックドメイン）と CDC（最小限の2複製）
     // ------------------------------------------------------------------------
     reg int_latched;
     always @(posedge clk_int or negedge rst_n) begin
@@ -244,26 +245,20 @@ module n19_processor #(
     end
 
     reg int_sync1, int_sync2;
-    (* keep = "true", nomerge = "true" *) reg int_pending_pc;
-    (* keep = "true", nomerge = "true" *) reg int_pending_exec;
-    (* keep = "true", nomerge = "true" *) reg int_pending_stk;
     (* keep = "true", nomerge = "true" *) reg int_pending_ctrl;
+    (* keep = "true", nomerge = "true" *) reg int_pending_data;
 
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
             int_sync1        <= 1'b0;
             int_sync2        <= 1'b0;
-            int_pending_pc   <= 1'b0;
-            int_pending_exec <= 1'b0;
-            int_pending_stk  <= 1'b0;
             int_pending_ctrl <= 1'b0;
+            int_pending_data <= 1'b0;
         end else begin
             int_sync1        <= int_latched;
             int_sync2        <= int_sync1;
-            int_pending_pc   <= int_sync2 & int_en;
-            int_pending_exec <= int_sync2 & int_en;
-            int_pending_stk  <= int_sync2 & int_en;
             int_pending_ctrl <= int_sync2 & int_en;
+            int_pending_data <= int_sync2 & int_en;
         end
     end
 
@@ -324,10 +319,8 @@ module n19_processor #(
                 // --- リセット直後・分岐直後: ポートAの命令出力を1clk待ち ---
                 ST_IFETCH: begin
                     exec_valid <= 1'b0;
-                    if (!halted) begin
-                        instr_addr <= pc_plus1;
-                        state      <= ST_FETCH;
-                    end
+                    instr_addr <= pc_plus1;
+                    state      <= ST_FETCH;
                 end
 
                 // --- パイプライン充填: 最初の1命令目をラッチして ST_EXEC へ ---
@@ -435,103 +428,31 @@ module n19_processor #(
                     state               <= ST_IFETCH;
                 end
 
-                // --- オーバーラップ実行 (ST_EXEC) ---
-                default: begin
-                    // ========================================================
-                    // (A) データ系・オペランド系（int_pending を見ずに更新）
-                    //     data_we / state が立たなければ後続で無視されるため安全
-                    // ========================================================
-                    if (exec_valid) begin
-                        case (exec_op)
-                            OP_MUL: begin
-                                mul_a    <= exec_a;
-                                mul_b    <= exec_b;
-                                load_dst <= exec_dst;
-                            end
-                            OP_DIV, OP_MOD: begin
-                                load_dst    <= exec_dst;
-                                div_is_mod  <= (exec_op == OP_MOD);
-                                div_rem     <= {DATA_W{1'b0}};
-                                div_quot    <= exec_a;
-                                div_divisor <= exec_b;
-                                div_cnt     <= 6'd32;
-                            end
-                            OP_SWAP: begin
-                                swap_dst  <= exec_srcA;
-                                swap_data <= exec_dst_val;
-                            end
-                            OP_ST: begin
-                                data_addr  <= exec_dst_val[ADDR_W-1:0];
-                                data_wdata <= exec_a;
-                            end
-                            OP_ST_ABS: begin
-                                data_addr  <= exec_imm17[ADDR_W-1:0];
-                                data_wdata <= exec_dst_val;
-                            end
-                            OP_LD: begin
-                                data_addr <= exec_imm17[ADDR_W-1:0];
-                                load_dst  <= exec_dst;
-                            end
-                            OP_LD_IND: begin
-                                data_addr <= exec_a[ADDR_W-1:0];
-                                load_dst  <= exec_dst;
-                            end
-                            OP_POP, OP_PEAK: begin
-                                load_dst <= exec_dst;
-                            end
-                            default: ;
-                        endcase
-                    end
+                // --- HLT 専用ステート（halted 判定を他ステートに波及させない） ---
+                ST_HLT: begin
+                    state <= ST_HLT;
+                end
 
-                    // ========================================================
-                    // (B) PC / instr_addr 系（int_pending_pc で分岐）
-                    // ========================================================
-                    if (int_pending_pc) begin
+                // --- オーバーラップ実行 (ST_EXEC: EXEC + 次命令FETCHを同時実行) ---
+                default: begin
+                    if (int_pending_ctrl) begin
                         pc         <= exp_vec;
                         pc_plus1   <= exp_vec + 1'b1;
                         instr_addr <= exp_vec;
-                    end else begin
-                        pc         <= pc_plus1;
-                        pc_plus1   <= pc_plus1 + 1'b1;
-                        instr_addr <= pc_plus1 + 1'b1;
-                        if (exec_valid) begin
-                            case (exec_op)
-                                OP_MUL, OP_DIV, OP_MOD, OP_SWAP,
-                                OP_LD, OP_LD_IND: begin
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    instr_addr <= pc;
-                                end
-                                OP_RET, OP_POP, OP_PEAK: if (sp > 0) begin
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    instr_addr <= pc;
-                                end
-                                OP_JMP, OP_CALL: begin
-                                    pc         <= exec_imm17[ADDR_W-1:0];
-                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
-                                    instr_addr <= exec_imm17[ADDR_W-1:0];
-                                end
-                                OP_IFEQ: if (exec_dst_val == exec_a) begin
-                                    pc         <= exec_imm17[ADDR_W-1:0];
-                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
-                                    instr_addr <= exec_imm17[ADDR_W-1:0];
-                                end
-                                OP_HLT: begin
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                end
-                                default: ;
-                            endcase
-                        end
+                        int_en     <= 1'b0;
+                        state      <= ST_IFETCH;
                     end
 
-                    // ========================================================
-                    // (C) パイプライン次命令ラッチ（int_pending_exec で分岐）
-                    // ========================================================
-                    if (int_pending_exec) begin
+                    if (int_pending_data) begin
+                        if (sp < STACK_DEPTH) begin
+                            stk_we    <= 1'b1;
+                            stk_waddr <= sp[SP_W-1:0];
+                            stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
+                            sp        <= sp + 1'b1;
+                        end
                         exec_valid <= 1'b0;
                     end else begin
+                        // 次命令を同時にラッチ（フォワーディング適用）
                         exec_valid   <= 1'b1;
                         exec_is_alu  <= next_is_alu;
                         exec_op      <= op;
@@ -544,100 +465,170 @@ module n19_processor #(
                         exec_a_alu   <= fwd_a;
                         exec_b       <= fwd_b;
                         exec_dst_val <= fwd_dst;
+                        pc           <= pc_plus1;
+                        pc_plus1     <= pc_plus1 + 1'b1;
+                        instr_addr   <= pc_plus1 + 1'b1;
+                        state        <= ST_EXEC;
+
                         if (exec_valid) begin
                             case (exec_op)
-                                OP_MUL, OP_DIV, OP_MOD, OP_SWAP,
-                                OP_JMP, OP_CALL, OP_HLT,
-                                OP_LD, OP_LD_IND: begin
-                                    exec_valid <= 1'b0;
-                                end
-                                OP_IFEQ: if (exec_dst_val == exec_a) begin
-                                    exec_valid <= 1'b0;
-                                end
-                                OP_RET, OP_POP, OP_PEAK: if (sp > 0) begin
-                                    exec_valid <= 1'b0;
-                                end
-                                default: ;
-                            endcase
-                        end
-                    end
-
-                    // ========================================================
-                    // (D) スタック系（int_pending_stk で分岐）
-                    // ========================================================
-                    if (int_pending_stk) begin
-                        if (sp < STACK_DEPTH) begin
-                            stk_we    <= 1'b1;
-                            stk_waddr <= sp[SP_W-1:0];
-                            stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
-                            sp        <= sp + 1'b1;
-                        end
-                    end else if (exec_valid) begin
-                        case (exec_op)
-                            OP_CALL: if (sp < STACK_DEPTH) begin
-                                stk_we    <= 1'b1;
-                                stk_waddr <= sp[SP_W-1:0];
-                                stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
-                                sp        <= sp + 1'b1;
-                            end
-                            OP_PUSH: if (sp < STACK_DEPTH) begin
-                                stk_we    <= 1'b1;
-                                stk_waddr <= sp[SP_W-1:0];
-                                stk_wdata <= exec_dst_val;
-                                sp        <= sp + 1'b1;
-                            end
-                            OP_RET: if (sp > 0) begin
-                                sp        <= sp - 1'b1;
-                                stk_raddr <= sp[SP_W-1:0] - 1'b1;
-                                stk_op    <= STK_OP_RET;
-                            end
-                            OP_POP: if (sp > 0) begin
-                                sp        <= sp - 1'b1;
-                                stk_raddr <= sp[SP_W-1:0] - 1'b1;
-                                stk_op    <= STK_OP_POP;
-                            end
-                            OP_PEAK: if (sp > 0) begin
-                                stk_raddr <= sp[SP_W-1:0] - 1'b1;
-                                stk_op    <= STK_OP_PEAK;
-                            end
-                            default: ;
-                        endcase
-                    end
-
-                    // ========================================================
-                    // (E) 制御・ライトバック系（int_pending_ctrl で分岐）
-                    // ========================================================
-                    if (int_pending_ctrl) begin
-                        int_en <= 1'b0;
-                        state  <= ST_IFETCH;
-                    end else begin
-                        state <= ST_EXEC;
-                        if (exec_valid) begin
-                            case (exec_op)
+                                // --- 1clk ALU（wb_data を流用） ---
                                 OP_ADD, OP_SUB, OP_LSHIFT, OP_RSHIFT,
                                 OP_AND, OP_OR, OP_NOT, OP_XOR,
                                 OP_INC, OP_MOV, OP_LDI: begin
                                     cache_arr[exec_dst] <= wb_data;
                                 end
+
+                                // --- マルチサイクル命令（次命令フラッシュ + pc維持） ---
+                                OP_MUL: begin
+                                    mul_a      <= exec_a;
+                                    mul_b      <= exec_b;
+                                    load_dst   <= exec_dst;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_MUL;
+                                end
+                                OP_DIV, OP_MOD: begin
+                                    load_dst    <= exec_dst;
+                                    div_is_mod  <= (exec_op == OP_MOD);
+                                    div_rem     <= {DATA_W{1'b0}};
+                                    div_quot    <= exec_a;
+                                    div_divisor <= exec_b;
+                                    div_cnt     <= 6'd32;
+                                    pc          <= pc;
+                                    pc_plus1    <= pc_plus1;
+                                    exec_valid  <= 1'b0;
+                                    instr_addr  <= pc;
+                                    state       <= ST_DIV;
+                                end
                                 OP_SWAP: begin
                                     cache_arr[exec_dst] <= exec_a;
+                                    swap_dst            <= exec_srcA;
+                                    swap_data           <= exec_dst_val;
+                                    pc                  <= pc;
+                                    pc_plus1            <= pc_plus1;
+                                    exec_valid          <= 1'b0;
+                                    instr_addr          <= pc;
                                     state               <= ST_SWAP;
                                 end
-                                OP_MUL:          state <= ST_MUL;
-                                OP_DIV, OP_MOD:  state <= ST_DIV;
-                                OP_JMP, OP_CALL: state <= ST_IFETCH;
-                                OP_IFEQ: if (exec_dst_val == exec_a) state <= ST_IFETCH;
-                                OP_SETEXP:       exp_vec <= exec_imm17[ADDR_W-1:0];
-                                OP_CLI:          int_en  <= 1'b0;
-                                OP_STI:          int_en  <= 1'b1;
-                                OP_HLT: begin
-                                    halted <= 1'b1;
-                                    state  <= ST_IFETCH;
+
+                                // --- 分岐・ジャンプ ---
+                                OP_JMP: begin
+                                    pc         <= exec_imm17[ADDR_W-1:0];
+                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                    instr_addr <= exec_imm17[ADDR_W-1:0];
+                                    exec_valid <= 1'b0;
+                                    state      <= ST_IFETCH;
                                 end
-                                OP_ST, OP_ST_ABS: data_we <= 1'b1;
-                                OP_FLUSHMEM:      mem_flush <= 1'b1;
-                                OP_LD, OP_LD_IND: state <= ST_LD_WAIT;
-                                OP_RET, OP_POP, OP_PEAK: if (sp > 0) state <= ST_STK_WAIT;
+
+                                OP_IFEQ: if (exec_dst_val == exec_a) begin
+                                    pc         <= exec_imm17[ADDR_W-1:0];
+                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                    instr_addr <= exec_imm17[ADDR_W-1:0];
+                                    exec_valid <= 1'b0;
+                                    state      <= ST_IFETCH;
+                                end
+
+                                // --- 割り込み制御 ---
+                                OP_SETEXP: exp_vec <= exec_imm17[ADDR_W-1:0];
+                                OP_CLI:    int_en  <= 1'b0;
+                                OP_STI:    int_en  <= 1'b1;
+                                OP_HLT: begin
+                                    halted     <= 1'b1;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    state      <= ST_HLT;
+                                end
+
+                                // --- メモリ書き込み ---
+                                OP_ST: begin
+                                    data_addr  <= exec_dst_val[ADDR_W-1:0];
+                                    data_wdata <= exec_a;
+                                    data_we    <= 1'b1;
+                                end
+                                OP_ST_ABS: begin
+                                    data_addr  <= exec_imm17[ADDR_W-1:0];
+                                    data_wdata <= exec_dst_val;
+                                    data_we    <= 1'b1;
+                                end
+                                OP_FLUSHMEM: mem_flush <= 1'b1;
+                                OP_FLUSHCAC: ;
+
+                                // --- メモリ読み出し ---
+                                OP_LD: begin
+                                    data_addr  <= exec_imm17[ADDR_W-1:0];
+                                    load_dst   <= exec_dst;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_LD_WAIT;
+                                end
+                                OP_LD_IND: begin
+                                    data_addr  <= exec_a[ADDR_W-1:0];
+                                    load_dst   <= exec_dst;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_LD_WAIT;
+                                end
+
+                                // --- コールスタック操作 ---
+                                OP_CALL: begin
+                                    if (sp < STACK_DEPTH) begin
+                                        stk_we    <= 1'b1;
+                                        stk_waddr <= sp[SP_W-1:0];
+                                        stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
+                                        sp        <= sp + 1'b1;
+                                    end
+                                    pc         <= exec_imm17[ADDR_W-1:0];
+                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                    instr_addr <= exec_imm17[ADDR_W-1:0];
+                                    exec_valid <= 1'b0;
+                                    state      <= ST_IFETCH;
+                                end
+                                OP_RET: if (sp > 0) begin
+                                    sp         <= sp - 1'b1;
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    stk_op     <= STK_OP_RET;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_STK_WAIT;
+                                end
+                                OP_PUSH: if (sp < STACK_DEPTH) begin
+                                    stk_we    <= 1'b1;
+                                    stk_waddr <= sp[SP_W-1:0];
+                                    stk_wdata <= exec_dst_val;
+                                    sp        <= sp + 1'b1;
+                                end
+                                OP_POP: if (sp > 0) begin
+                                    sp         <= sp - 1'b1;
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    load_dst   <= exec_dst;
+                                    stk_op     <= STK_OP_POP;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_STK_WAIT;
+                                end
+                                OP_PEAK: if (sp > 0) begin
+                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                    load_dst   <= exec_dst;
+                                    stk_op     <= STK_OP_PEAK;
+                                    pc         <= pc;
+                                    pc_plus1   <= pc_plus1;
+                                    exec_valid <= 1'b0;
+                                    instr_addr <= pc;
+                                    state      <= ST_STK_WAIT;
+                                end
+
                                 default: ;
                             endcase
                         end
