@@ -257,6 +257,12 @@ endmodule
 //              JMP, IFEQ, CALL, RET, PUSH, POP, PEAK, LD, LD_IND, ST, ST_ABS,
 //              SETEXP, CLI, STI, FLUSHMEM, FLUSHCAC, HLT
 // ============================================================================
+// ============================================================================
+// 2. 軽量・高速コア（case版ベース + OP_INC分離 + exec_wb_en レジスタ化）
+//    担当命令: ADD, SUB, AND, OR, NOT, XOR, INC, MOV, LDI, SWAP,
+//              JMP, IFEQ, CALL, RET, PUSH, POP, PEAK, LD, LD_IND, ST, ST_ABS,
+//              SETEXP, CLI, STI, FLUSHMEM, FLUSHCAC, HLT
+// ============================================================================
 module n19_lite_core #(
     parameter DATA_W      = 32,
     parameter ADDR_W      = 12,
@@ -404,6 +410,7 @@ module n19_lite_core #(
 
     reg              exec_valid;
     reg              exec_is_alu;
+    reg              exec_wb_en;   // wb_en をレジスタ化
     reg              exec_is_sub;
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
@@ -421,7 +428,6 @@ module n19_lite_core #(
     wire [DATA_W-1:0] alu_b_mux   = exec_is_sub ? ~exec_b : exec_b;
     wire [DATA_W-1:0] alu_add_res = exec_a + alu_b_mux + exec_is_sub;
 
-    wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
     reg [DATA_W-1:0] wb_data;
     always @(*) begin
         case (exec_op)
@@ -437,9 +443,9 @@ module n19_lite_core #(
         endcase
     end
 
-    wire [DATA_W-1:0] fwd_a   = (wb_en && (srcA == exec_dst)) ? wb_data : reg_a;
-    wire [DATA_W-1:0] fwd_b   = (wb_en && (srcB == exec_dst)) ? wb_data : reg_b;
-    wire [DATA_W-1:0] fwd_dst = (wb_en && (dst  == exec_dst)) ? wb_data : reg_dst;
+    wire [DATA_W-1:0] fwd_a   = (exec_wb_en && (srcA == exec_dst)) ? wb_data : reg_a;
+    wire [DATA_W-1:0] fwd_b   = (exec_wb_en && (srcB == exec_dst)) ? wb_data : reg_b;
+    wire [DATA_W-1:0] fwd_dst = (exec_wb_en && (dst  == exec_dst)) ? wb_data : reg_dst;
 
     assign dbg_ra     = cache_arr[0];
     assign dbg_rb     = cache_arr[1];
@@ -478,6 +484,7 @@ module n19_lite_core #(
             sp              <= {(SP_W+1){1'b0}};
             state           <= ST_IFETCH;
             exec_valid      <= 1'b0;
+            exec_wb_en      <= 1'b0;
             instr_addr      <= {ADDR_W{1'b0}};
             data_we         <= 1'b0;
             mem_flush       <= 1'b0;
@@ -495,6 +502,7 @@ module n19_lite_core #(
             case (state)
                 ST_IFETCH: begin
                     exec_valid <= 1'b0;
+                    exec_wb_en <= 1'b0;
                     if (!halted) begin
                         instr_addr <= pc_plus1;
                         state      <= ST_FETCH;
@@ -504,6 +512,7 @@ module n19_lite_core #(
                 ST_FETCH: begin
                     exec_valid   <= 1'b1;
                     exec_is_alu  <= next_is_alu;
+                    exec_wb_en   <= next_is_alu;
                     exec_op      <= op;
                     exec_is_sub  <= (op == OP_SUB);
                     exec_dst     <= dst;
@@ -578,10 +587,12 @@ module n19_lite_core #(
                         instr_addr <= exp_vec;
                         int_en     <= 1'b0;
                         exec_valid <= 1'b0;
+                        exec_wb_en <= 1'b0;
                         state      <= ST_IFETCH;
                     end else begin
                         exec_valid   <= 1'b1;
                         exec_is_alu  <= next_is_alu;
+                        exec_wb_en   <= next_is_alu;
                         exec_op      <= op;
                         exec_is_sub  <= (op == OP_SUB);
                         exec_dst     <= dst;
@@ -613,6 +624,7 @@ module n19_lite_core #(
                                     pc              <= pc;
                                     pc_plus1        <= pc_plus1;
                                     exec_valid      <= 1'b0;
+                                    exec_wb_en      <= 1'b0;
                                     instr_addr      <= pc;
                                     state           <= ST_HEAVY_WAIT;
                                 end
@@ -624,6 +636,7 @@ module n19_lite_core #(
                                     pc                  <= pc;
                                     pc_plus1            <= pc_plus1;
                                     exec_valid          <= 1'b0;
+                                    exec_wb_en          <= 1'b0;
                                     instr_addr          <= pc;
                                     state               <= ST_SWAP;
                                 end
@@ -633,6 +646,7 @@ module n19_lite_core #(
                                     pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     state      <= ST_IFETCH;
                                 end
 
@@ -641,6 +655,7 @@ module n19_lite_core #(
                                     pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     state      <= ST_IFETCH;
                                 end
 
@@ -652,6 +667,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     state      <= ST_IFETCH;
                                 end
 
@@ -674,6 +690,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_LD_WAIT;
                                 end
@@ -683,6 +700,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_LD_WAIT;
                                 end
@@ -698,6 +716,7 @@ module n19_lite_core #(
                                     pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                     instr_addr <= exec_imm17[ADDR_W-1:0];
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     state      <= ST_IFETCH;
                                 end
                                 OP_RET: if (sp > 0) begin
@@ -707,6 +726,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
                                 end
@@ -724,6 +744,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
                                 end
@@ -735,6 +756,7 @@ module n19_lite_core #(
                                     pc         <= pc;
                                     pc_plus1   <= pc_plus1;
                                     exec_valid <= 1'b0;
+                                    exec_wb_en <= 1'b0;
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
                                 end
