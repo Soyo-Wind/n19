@@ -641,8 +641,13 @@ module n19_lite_core #(
                         instr_addr     <= pc_plus1 + 1'b1;
                         state          <= ST_EXEC;
 
-                        // ★ 排他的な else if 構造（LUT4 爆増防止）
                         if (exec_valid) begin
+                            // ★ data_we / mem_flush / halted は 1bit フラグ直結（else if の外に隔離）
+                            data_we   <= exec_is_st | exec_is_st_abs;
+                            mem_flush <= exec_is_flush;
+                            if (exec_is_hlt)
+                                halted <= 1'b1;
+
                             if (exec_is_alu) begin
                                 cache_arr[exec_dst] <= wb_data;
                             end else if (exec_is_heavy) begin
@@ -665,7 +670,7 @@ module n19_lite_core #(
                                 exec_valid          <= 1'b0;
                                 instr_addr          <= pc;
                                 state               <= ST_SWAP;
-                            end else if (exec_is_jmp || (exec_is_ifeq && (exec_dst_val == exec_a))) begin
+                            end else if (exec_is_jmp) begin
                                 pc         <= exec_imm17[ADDR_W-1:0];
                                 pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                 instr_addr <= exec_imm17[ADDR_W-1:0];
@@ -678,7 +683,6 @@ module n19_lite_core #(
                             end else if (exec_is_sti) begin
                                 int_en <= 1'b1;
                             end else if (exec_is_hlt) begin
-                                halted     <= 1'b1;
                                 pc         <= pc;
                                 pc_plus1   <= pc_plus1;
                                 exec_valid <= 1'b0;
@@ -686,13 +690,11 @@ module n19_lite_core #(
                             end else if (exec_is_st) begin
                                 data_addr  <= exec_dst_val[ADDR_W-1:0];
                                 data_wdata <= exec_a;
-                                data_we    <= 1'b1;
                             end else if (exec_is_st_abs) begin
                                 data_addr  <= exec_imm17[ADDR_W-1:0];
                                 data_wdata <= exec_dst_val;
-                                data_we    <= 1'b1;
                             end else if (exec_is_flush) begin
-                                mem_flush <= 1'b1;
+                                ;
                             end else if (exec_is_ld) begin
                                 data_addr  <= exec_imm17[ADDR_W-1:0];
                                 load_dst   <= exec_dst;
@@ -754,6 +756,13 @@ module n19_lite_core #(
                                 exec_valid <= 1'b0;
                                 instr_addr <= pc;
                                 state      <= ST_STK_WAIT;
+                            end else if (exec_is_ifeq && (exec_dst_val == exec_a)) begin
+                                // ★ 32bit 比較を伴う分岐を else if の最末尾へ隔離
+                                pc         <= exec_imm17[ADDR_W-1:0];
+                                pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                instr_addr <= exec_imm17[ADDR_W-1:0];
+                                exec_valid <= 1'b0;
+                                state      <= ST_IFETCH;
                             end
                         end
                     end
