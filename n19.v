@@ -249,9 +249,6 @@ endmodule
 //              JMP, IFEQ, CALL, RET, PUSH, POP, PEAK, LD, LD_IND, ST, ST_ABS,
 //              SETEXP, CLI, STI, FLUSHMEM, FLUSHCAC, HLT
 // ============================================================================
-// ============================================================================
-// 2. 軽量・高速コア（制御フラグ事前デコード + alu_a_mux/alu_b_mux 前倒し版）
-// ============================================================================
 module n19_lite_core #(
     parameter DATA_W      = 32,
     parameter ADDR_W      = 12,
@@ -387,7 +384,6 @@ module n19_lite_core #(
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
 
-    // ★ 1クロック前での事前デコード
     wire next_is_alu = (
         op == OP_ADD || op == OP_SUB ||
         op == OP_AND || op == OP_OR  ||
@@ -645,13 +641,11 @@ module n19_lite_core #(
                         instr_addr     <= pc_plus1 + 1'b1;
                         state          <= ST_EXEC;
 
-                        // ★ 巨大な case (exec_op) を廃止し、1bit 事前デコード FF から直結
+                        // ★ 排他的な else if 構造（LUT4 爆増防止）
                         if (exec_valid) begin
                             if (exec_is_alu) begin
                                 cache_arr[exec_dst] <= wb_data;
-                            end
-
-                            if (exec_is_heavy) begin
+                            end else if (exec_is_heavy) begin
                                 heavy_req_valid <= 1'b1;
                                 heavy_req_op    <= exec_op;
                                 heavy_req_a     <= exec_a;
@@ -662,9 +656,7 @@ module n19_lite_core #(
                                 exec_valid      <= 1'b0;
                                 instr_addr      <= pc;
                                 state           <= ST_HEAVY_WAIT;
-                            end
-
-                            if (exec_is_swap) begin
+                            end else if (exec_is_swap) begin
                                 cache_arr[exec_dst] <= exec_a;
                                 swap_dst            <= exec_srcA;
                                 swap_data           <= exec_dst_val;
@@ -673,41 +665,35 @@ module n19_lite_core #(
                                 exec_valid          <= 1'b0;
                                 instr_addr          <= pc;
                                 state               <= ST_SWAP;
-                            end
-
-                            if (exec_is_jmp || (exec_is_ifeq && (exec_dst_val == exec_a))) begin
+                            end else if (exec_is_jmp || (exec_is_ifeq && (exec_dst_val == exec_a))) begin
                                 pc         <= exec_imm17[ADDR_W-1:0];
                                 pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
                                 instr_addr <= exec_imm17[ADDR_W-1:0];
                                 exec_valid <= 1'b0;
                                 state      <= ST_IFETCH;
-                            end
-
-                            if (exec_is_setexp) exp_vec <= exec_imm17[ADDR_W-1:0];
-                            if (exec_is_cli)    int_en  <= 1'b0;
-                            if (exec_is_sti)    int_en  <= 1'b1;
-
-                            if (exec_is_hlt) begin
+                            end else if (exec_is_setexp) begin
+                                exp_vec <= exec_imm17[ADDR_W-1:0];
+                            end else if (exec_is_cli) begin
+                                int_en <= 1'b0;
+                            end else if (exec_is_sti) begin
+                                int_en <= 1'b1;
+                            end else if (exec_is_hlt) begin
                                 halted     <= 1'b1;
                                 pc         <= pc;
                                 pc_plus1   <= pc_plus1;
                                 exec_valid <= 1'b0;
                                 state      <= ST_IFETCH;
-                            end
-
-                            if (exec_is_st) begin
+                            end else if (exec_is_st) begin
                                 data_addr  <= exec_dst_val[ADDR_W-1:0];
                                 data_wdata <= exec_a;
                                 data_we    <= 1'b1;
-                            end
-                            if (exec_is_st_abs) begin
+                            end else if (exec_is_st_abs) begin
                                 data_addr  <= exec_imm17[ADDR_W-1:0];
                                 data_wdata <= exec_dst_val;
                                 data_we    <= 1'b1;
-                            end
-                            if (exec_is_flush) mem_flush <= 1'b1;
-
-                            if (exec_is_ld) begin
+                            end else if (exec_is_flush) begin
+                                mem_flush <= 1'b1;
+                            end else if (exec_is_ld) begin
                                 data_addr  <= exec_imm17[ADDR_W-1:0];
                                 load_dst   <= exec_dst;
                                 pc         <= pc;
@@ -715,8 +701,7 @@ module n19_lite_core #(
                                 exec_valid <= 1'b0;
                                 instr_addr <= pc;
                                 state      <= ST_LD_WAIT;
-                            end
-                            if (exec_is_ld_ind) begin
+                            end else if (exec_is_ld_ind) begin
                                 data_addr  <= exec_a[ADDR_W-1:0];
                                 load_dst   <= exec_dst;
                                 pc         <= pc;
@@ -724,9 +709,7 @@ module n19_lite_core #(
                                 exec_valid <= 1'b0;
                                 instr_addr <= pc;
                                 state      <= ST_LD_WAIT;
-                            end
-
-                            if (exec_is_call) begin
+                            end else if (exec_is_call) begin
                                 if (sp < STACK_DEPTH) begin
                                     stk_we    <= 1'b1;
                                     stk_waddr <= sp[SP_W-1:0];
@@ -738,8 +721,7 @@ module n19_lite_core #(
                                 instr_addr <= exec_imm17[ADDR_W-1:0];
                                 exec_valid <= 1'b0;
                                 state      <= ST_IFETCH;
-                            end
-                            if (exec_is_ret && (sp > 0)) begin
+                            end else if (exec_is_ret && (sp > 0)) begin
                                 sp         <= sp - 1'b1;
                                 stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                 stk_op     <= STK_OP_RET;
@@ -748,14 +730,12 @@ module n19_lite_core #(
                                 exec_valid <= 1'b0;
                                 instr_addr <= pc;
                                 state      <= ST_STK_WAIT;
-                            end
-                            if (exec_is_push && (sp < STACK_DEPTH)) begin
+                            end else if (exec_is_push && (sp < STACK_DEPTH)) begin
                                 stk_we    <= 1'b1;
                                 stk_waddr <= sp[SP_W-1:0];
                                 stk_wdata <= exec_dst_val;
                                 sp        <= sp + 1'b1;
-                            end
-                            if (exec_is_pop && (sp > 0)) begin
+                            end else if (exec_is_pop && (sp > 0)) begin
                                 sp         <= sp - 1'b1;
                                 stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                 load_dst   <= exec_dst;
@@ -765,8 +745,7 @@ module n19_lite_core #(
                                 exec_valid <= 1'b0;
                                 instr_addr <= pc;
                                 state      <= ST_STK_WAIT;
-                            end
-                            if (exec_is_peak && (sp > 0)) begin
+                            end else if (exec_is_peak && (sp > 0)) begin
                                 stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                 load_dst   <= exec_dst;
                                 stk_op     <= STK_OP_PEAK;
