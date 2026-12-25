@@ -85,9 +85,6 @@ endmodule
 
 // ============================================================================
 // 1. 重い演算ユニット（同一クロック clk_sys、ce_half で 2clk = 1step 動作）
-//    担当命令: MUL, DIV, MOD, LSHIFT, RSHIFT
-// ============================================================================// ============================================================================
-// 1. 重い演算ユニット（同一クロック clk_sys、ce_half で 2clk = 1step 動作）
 //    担当命令: MUL (2step化), DIV, MOD, LSHIFT, RSHIFT
 // ============================================================================
 module n19_heavy_unit #(
@@ -151,10 +148,21 @@ module n19_heavy_unit #(
 
     always @(posedge clk_sys or negedge rst_n) begin
         if (!rst_n) begin
-            pending    <= 1'b0;
-            h_state    <= H_IDLE;
-            resp_valid <= 1'b0;
-            resp_data  <= {DATA_W{1'b0}};
+            pending     <= 1'b0;
+            op_lat      <= 5'd0;
+            a_lat       <= {DATA_W{1'b0}};
+            b_lat       <= {DATA_W{1'b0}};
+            mul_ll      <= {DATA_W{1'b0}};
+            mul_lh      <= 16'd0;
+            mul_hl      <= 16'd0;
+            h_state     <= H_IDLE;
+            div_cnt     <= 6'd0;
+            div_rem     <= {DATA_W{1'b0}};
+            div_quot    <= {DATA_W{1'b0}};
+            div_divisor <= {DATA_W{1'b0}};
+            div_is_mod  <= 1'b0;
+            resp_valid  <= 1'b0;
+            resp_data   <= {DATA_W{1'b0}};
         end else begin
             resp_valid <= 1'b0;
 
@@ -244,13 +252,10 @@ endmodule
 
 
 // ============================================================================
-// 2. 軽量・高速コア（100MHz+ 狙い、CPI ≈ 1）
+// 2. 軽量・高速コア（case版ベース + OP_INC分離で alu_a_mux 削除）
 //    担当命令: ADD, SUB, AND, OR, NOT, XOR, INC, MOV, LDI, SWAP,
 //              JMP, IFEQ, CALL, RET, PUSH, POP, PEAK, LD, LD_IND, ST, ST_ABS,
 //              SETEXP, CLI, STI, FLUSHMEM, FLUSHCAC, HLT
-// ============================================================================
-// ============================================================================
-// 2. 軽量・高速コア（case版ベース + OP_INC分離で alu_a_mux 削除）
 // ============================================================================
 module n19_lite_core #(
     parameter DATA_W      = 32,
@@ -380,6 +385,8 @@ module n19_lite_core #(
     reg [4:0]        swap_dst;
     reg [DATA_W-1:0] swap_data;
 
+    integer i;
+
     wire [DATA_W-1:0] instr = instr_rdata;
     wire [4:0]  op    = instr[31:27];
     wire [4:0]  dst   = instr[26:22];
@@ -410,7 +417,7 @@ module n19_lite_core #(
     wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
     wire [DATA_W-1:0] reg_dst = cache_arr[dst];
 
-    // ★ alu_a_mux を削除し、exec_a を CCU2C に直結（exec_dst_val は別経路に分離）
+    // alu_a_mux を削除し、exec_a を CCU2C に直結（exec_dst_val は別経路に分離）
     wire [DATA_W-1:0] alu_b_mux   = exec_is_sub ? ~exec_b : exec_b;
     wire [DATA_W-1:0] alu_add_res = exec_a + alu_b_mux + exec_is_sub;
 
@@ -476,6 +483,9 @@ module n19_lite_core #(
             mem_flush       <= 1'b0;
             stk_we          <= 1'b0;
             heavy_req_valid <= 1'b0;
+            for (i = 0; i < CAC_SIZE; i = i + 1) begin
+                cache_arr[i] <= {DATA_W{1'b0}};
+            end
         end else begin
             data_we         <= 1'b0;
             mem_flush       <= 1'b0;
@@ -555,10 +565,12 @@ module n19_lite_core #(
 
                 default: begin
                     if (int_pending) begin
+                        // exec_valid == 1 の命令を破棄して割り込みに入るため、
+                        // 戻り先は 1つ戻した (pc - 1) にする（1命令スキップ防止）
                         if (sp < STACK_DEPTH) begin
                             stk_we    <= 1'b1;
                             stk_waddr <= sp[SP_W-1:0];
-                            stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
+                            stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, (exec_valid ? (pc - 1'b1) : pc)};
                             sp        <= sp + 1'b1;
                         end
                         pc         <= exp_vec;
@@ -715,6 +727,7 @@ module n19_lite_core #(
                                     instr_addr <= pc;
                                     state      <= ST_STK_WAIT;
                                 end
+                                // 非破壊でスタックトップを読む（sp は変更しない）
                                 OP_PEAK: if (sp > 0) begin
                                     stk_raddr  <= sp[SP_W-1:0] - 1'b1;
                                     load_dst   <= exec_dst;
