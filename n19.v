@@ -249,6 +249,9 @@ endmodule
 //              JMP, IFEQ, CALL, RET, PUSH, POP, PEAK, LD, LD_IND, ST, ST_ABS,
 //              SETEXP, CLI, STI, FLUSHMEM, FLUSHCAC, HLT
 // ============================================================================
+// ============================================================================
+// 2. 軽量・高速コア（制御フラグ事前デコード + alu_a_mux/alu_b_mux 前倒し版）
+// ============================================================================
 module n19_lite_core #(
     parameter DATA_W      = 32,
     parameter ADDR_W      = 12,
@@ -384,6 +387,7 @@ module n19_lite_core #(
     wire [4:0]  srcB  = instr[16:12];
     wire [16:0] imm17 = instr[16:0];
 
+    // ★ 1クロック前での事前デコード
     wire next_is_alu = (
         op == OP_ADD || op == OP_SUB ||
         op == OP_AND || op == OP_OR  ||
@@ -391,10 +395,33 @@ module n19_lite_core #(
         op == OP_INC || op == OP_MOV ||
         op == OP_LDI
     );
+    wire next_is_heavy = (
+        op == OP_MUL    || op == OP_DIV    || op == OP_MOD ||
+        op == OP_LSHIFT || op == OP_RSHIFT
+    );
 
     reg              exec_valid;
     reg              exec_is_alu;
     reg              exec_is_sub;
+    reg              exec_is_hlt;
+    reg              exec_is_flush;
+    reg              exec_is_st;
+    reg              exec_is_st_abs;
+    reg              exec_is_ld;
+    reg              exec_is_ld_ind;
+    reg              exec_is_heavy;
+    reg              exec_is_swap;
+    reg              exec_is_jmp;
+    reg              exec_is_ifeq;
+    reg              exec_is_call;
+    reg              exec_is_ret;
+    reg              exec_is_push;
+    reg              exec_is_pop;
+    reg              exec_is_peak;
+    reg              exec_is_setexp;
+    reg              exec_is_cli;
+    reg              exec_is_sti;
+
     reg [4:0]        exec_op;
     reg [4:0]        exec_dst;
     reg [4:0]        exec_srcA;
@@ -407,7 +434,7 @@ module n19_lite_core #(
     wire [DATA_W-1:0] reg_b   = cache_arr[srcB];
     wire [DATA_W-1:0] reg_dst = cache_arr[dst];
 
-    // ★ alu_a_mux / alu_b_mux を削除し、exec_a / exec_b を直接 CCU2C へ接続
+    // CCU2C に直結
     wire [DATA_W-1:0] alu_add_res = exec_a + exec_b + exec_is_sub;
 
     wire wb_en = exec_valid && exec_is_alu && (state == ST_EXEC);
@@ -487,22 +514,40 @@ module n19_lite_core #(
                 end
 
                 ST_FETCH: begin
-                    exec_valid   <= 1'b1;
-                    exec_is_alu  <= next_is_alu;
-                    exec_op      <= op;
-                    exec_is_sub  <= (op == OP_SUB);
-                    exec_dst     <= dst;
-                    exec_srcA    <= srcA;
-                    exec_imm17   <= imm17;
-                    // ★ INC / SUB のオペランド整形をラッチ時に前倒し
-                    exec_a       <= (op == OP_INC) ? reg_dst : reg_a;
-                    exec_b       <= (op == OP_INC) ? 32'd1   :
-                                    (op == OP_SUB) ? ~reg_b  : reg_b;
-                    exec_dst_val <= reg_dst;
-                    pc           <= pc_plus1;
-                    pc_plus1     <= pc_plus1 + 1'b1;
-                    instr_addr   <= pc_plus1 + 1'b1;
-                    state        <= ST_EXEC;
+                    exec_valid     <= 1'b1;
+                    exec_is_alu    <= next_is_alu;
+                    exec_is_sub    <= (op == OP_SUB);
+                    exec_is_hlt    <= (op == OP_HLT);
+                    exec_is_flush  <= (op == OP_FLUSHMEM);
+                    exec_is_st     <= (op == OP_ST);
+                    exec_is_st_abs <= (op == OP_ST_ABS);
+                    exec_is_ld     <= (op == OP_LD);
+                    exec_is_ld_ind <= (op == OP_LD_IND);
+                    exec_is_heavy  <= next_is_heavy;
+                    exec_is_swap   <= (op == OP_SWAP);
+                    exec_is_jmp    <= (op == OP_JMP);
+                    exec_is_ifeq   <= (op == OP_IFEQ);
+                    exec_is_call   <= (op == OP_CALL);
+                    exec_is_ret    <= (op == OP_RET);
+                    exec_is_push   <= (op == OP_PUSH);
+                    exec_is_pop    <= (op == OP_POP);
+                    exec_is_peak   <= (op == OP_PEAK);
+                    exec_is_setexp <= (op == OP_SETEXP);
+                    exec_is_cli    <= (op == OP_CLI);
+                    exec_is_sti    <= (op == OP_STI);
+
+                    exec_op        <= op;
+                    exec_dst       <= dst;
+                    exec_srcA      <= srcA;
+                    exec_imm17     <= imm17;
+                    exec_a         <= (op == OP_INC) ? reg_dst : reg_a;
+                    exec_b         <= (op == OP_INC) ? 32'd1   :
+                                      (op == OP_SUB) ? ~reg_b  : reg_b;
+                    exec_dst_val   <= reg_dst;
+                    pc             <= pc_plus1;
+                    pc_plus1       <= pc_plus1 + 1'b1;
+                    instr_addr     <= pc_plus1 + 1'b1;
+                    state          <= ST_EXEC;
                 end
 
                 ST_LD_WAIT: state <= ST_LD_CAP;
@@ -565,168 +610,172 @@ module n19_lite_core #(
                         exec_valid <= 1'b0;
                         state      <= ST_IFETCH;
                     end else begin
-                        exec_valid   <= 1'b1;
-                        exec_is_alu  <= next_is_alu;
-                        exec_op      <= op;
-                        exec_is_sub  <= (op == OP_SUB);
-                        exec_dst     <= dst;
-                        exec_srcA    <= srcA;
-                        exec_imm17   <= imm17;
-                        // ★ INC / SUB のオペランド整形をラッチ時に前倒し
-                        exec_a       <= (op == OP_INC) ? fwd_dst : fwd_a;
-                        exec_b       <= (op == OP_INC) ? 32'd1   :
-                                        (op == OP_SUB) ? ~fwd_b  : fwd_b;
-                        exec_dst_val <= fwd_dst;
-                        pc           <= pc_plus1;
-                        pc_plus1     <= pc_plus1 + 1'b1;
-                        instr_addr   <= pc_plus1 + 1'b1;
-                        state        <= ST_EXEC;
+                        exec_valid     <= 1'b1;
+                        exec_is_alu    <= next_is_alu;
+                        exec_is_sub    <= (op == OP_SUB);
+                        exec_is_hlt    <= (op == OP_HLT);
+                        exec_is_flush  <= (op == OP_FLUSHMEM);
+                        exec_is_st     <= (op == OP_ST);
+                        exec_is_st_abs <= (op == OP_ST_ABS);
+                        exec_is_ld     <= (op == OP_LD);
+                        exec_is_ld_ind <= (op == OP_LD_IND);
+                        exec_is_heavy  <= next_is_heavy;
+                        exec_is_swap   <= (op == OP_SWAP);
+                        exec_is_jmp    <= (op == OP_JMP);
+                        exec_is_ifeq   <= (op == OP_IFEQ);
+                        exec_is_call   <= (op == OP_CALL);
+                        exec_is_ret    <= (op == OP_RET);
+                        exec_is_push   <= (op == OP_PUSH);
+                        exec_is_pop    <= (op == OP_POP);
+                        exec_is_peak   <= (op == OP_PEAK);
+                        exec_is_setexp <= (op == OP_SETEXP);
+                        exec_is_cli    <= (op == OP_CLI);
+                        exec_is_sti    <= (op == OP_STI);
 
+                        exec_op        <= op;
+                        exec_dst       <= dst;
+                        exec_srcA      <= srcA;
+                        exec_imm17     <= imm17;
+                        exec_a         <= (op == OP_INC) ? fwd_dst : fwd_a;
+                        exec_b         <= (op == OP_INC) ? 32'd1   :
+                                          (op == OP_SUB) ? ~fwd_b  : fwd_b;
+                        exec_dst_val   <= fwd_dst;
+                        pc             <= pc_plus1;
+                        pc_plus1       <= pc_plus1 + 1'b1;
+                        instr_addr     <= pc_plus1 + 1'b1;
+                        state          <= ST_EXEC;
+
+                        // ★ 巨大な case (exec_op) を廃止し、1bit 事前デコード FF から直結
                         if (exec_valid) begin
-                            case (exec_op)
-                                OP_ADD, OP_SUB,
-                                OP_AND, OP_OR, OP_NOT, OP_XOR,
-                                OP_INC, OP_MOV, OP_LDI: begin
-                                    cache_arr[exec_dst] <= wb_data;
-                                end
+                            if (exec_is_alu) begin
+                                cache_arr[exec_dst] <= wb_data;
+                            end
 
-                                OP_MUL, OP_DIV, OP_MOD,
-                                OP_LSHIFT, OP_RSHIFT: begin
-                                    heavy_req_valid <= 1'b1;
-                                    heavy_req_op    <= exec_op;
-                                    heavy_req_a     <= exec_a;
-                                    heavy_req_b     <= exec_b;
-                                    load_dst        <= exec_dst;
-                                    pc              <= pc;
-                                    pc_plus1        <= pc_plus1;
-                                    exec_valid      <= 1'b0;
-                                    instr_addr      <= pc;
-                                    state           <= ST_HEAVY_WAIT;
-                                end
+                            if (exec_is_heavy) begin
+                                heavy_req_valid <= 1'b1;
+                                heavy_req_op    <= exec_op;
+                                heavy_req_a     <= exec_a;
+                                heavy_req_b     <= exec_b;
+                                load_dst        <= exec_dst;
+                                pc              <= pc;
+                                pc_plus1        <= pc_plus1;
+                                exec_valid      <= 1'b0;
+                                instr_addr      <= pc;
+                                state           <= ST_HEAVY_WAIT;
+                            end
 
-                                OP_SWAP: begin
-                                    cache_arr[exec_dst] <= exec_a;
-                                    swap_dst            <= exec_srcA;
-                                    swap_data           <= exec_dst_val;
-                                    pc                  <= pc;
-                                    pc_plus1            <= pc_plus1;
-                                    exec_valid          <= 1'b0;
-                                    instr_addr          <= pc;
-                                    state               <= ST_SWAP;
-                                end
+                            if (exec_is_swap) begin
+                                cache_arr[exec_dst] <= exec_a;
+                                swap_dst            <= exec_srcA;
+                                swap_data           <= exec_dst_val;
+                                pc                  <= pc;
+                                pc_plus1            <= pc_plus1;
+                                exec_valid          <= 1'b0;
+                                instr_addr          <= pc;
+                                state               <= ST_SWAP;
+                            end
 
-                                OP_JMP: begin
-                                    pc         <= exec_imm17[ADDR_W-1:0];
-                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
-                                    instr_addr <= exec_imm17[ADDR_W-1:0];
-                                    exec_valid <= 1'b0;
-                                    state      <= ST_IFETCH;
-                                end
+                            if (exec_is_jmp || (exec_is_ifeq && (exec_dst_val == exec_a))) begin
+                                pc         <= exec_imm17[ADDR_W-1:0];
+                                pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                instr_addr <= exec_imm17[ADDR_W-1:0];
+                                exec_valid <= 1'b0;
+                                state      <= ST_IFETCH;
+                            end
 
-                                OP_IFEQ: if (exec_dst_val == exec_a) begin
-                                    pc         <= exec_imm17[ADDR_W-1:0];
-                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
-                                    instr_addr <= exec_imm17[ADDR_W-1:0];
-                                    exec_valid <= 1'b0;
-                                    state      <= ST_IFETCH;
-                                end
+                            if (exec_is_setexp) exp_vec <= exec_imm17[ADDR_W-1:0];
+                            if (exec_is_cli)    int_en  <= 1'b0;
+                            if (exec_is_sti)    int_en  <= 1'b1;
 
-                                OP_SETEXP: exp_vec <= exec_imm17[ADDR_W-1:0];
-                                OP_CLI:    int_en  <= 1'b0;
-                                OP_STI:    int_en  <= 1'b1;
-                                OP_HLT: begin
-                                    halted     <= 1'b1;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    state      <= ST_IFETCH;
-                                end
+                            if (exec_is_hlt) begin
+                                halted     <= 1'b1;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                state      <= ST_IFETCH;
+                            end
 
-                                OP_ST: begin
-                                    data_addr  <= exec_dst_val[ADDR_W-1:0];
-                                    data_wdata <= exec_a;
-                                    data_we    <= 1'b1;
-                                end
-                                OP_ST_ABS: begin
-                                    data_addr  <= exec_imm17[ADDR_W-1:0];
-                                    data_wdata <= exec_dst_val;
-                                    data_we    <= 1'b1;
-                                end
-                                OP_FLUSHMEM: mem_flush <= 1'b1;
-                                OP_FLUSHCAC: ;
+                            if (exec_is_st) begin
+                                data_addr  <= exec_dst_val[ADDR_W-1:0];
+                                data_wdata <= exec_a;
+                                data_we    <= 1'b1;
+                            end
+                            if (exec_is_st_abs) begin
+                                data_addr  <= exec_imm17[ADDR_W-1:0];
+                                data_wdata <= exec_dst_val;
+                                data_we    <= 1'b1;
+                            end
+                            if (exec_is_flush) mem_flush <= 1'b1;
 
-                                OP_LD: begin
-                                    data_addr  <= exec_imm17[ADDR_W-1:0];
-                                    load_dst   <= exec_dst;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    instr_addr <= pc;
-                                    state      <= ST_LD_WAIT;
-                                end
-                                OP_LD_IND: begin
-                                    data_addr  <= exec_a[ADDR_W-1:0];
-                                    load_dst   <= exec_dst;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    instr_addr <= pc;
-                                    state      <= ST_LD_WAIT;
-                                end
+                            if (exec_is_ld) begin
+                                data_addr  <= exec_imm17[ADDR_W-1:0];
+                                load_dst   <= exec_dst;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                instr_addr <= pc;
+                                state      <= ST_LD_WAIT;
+                            end
+                            if (exec_is_ld_ind) begin
+                                data_addr  <= exec_a[ADDR_W-1:0];
+                                load_dst   <= exec_dst;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                instr_addr <= pc;
+                                state      <= ST_LD_WAIT;
+                            end
 
-                                OP_CALL: begin
-                                    if (sp < STACK_DEPTH) begin
-                                        stk_we    <= 1'b1;
-                                        stk_waddr <= sp[SP_W-1:0];
-                                        stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
-                                        sp        <= sp + 1'b1;
-                                    end
-                                    pc         <= exec_imm17[ADDR_W-1:0];
-                                    pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
-                                    instr_addr <= exec_imm17[ADDR_W-1:0];
-                                    exec_valid <= 1'b0;
-                                    state      <= ST_IFETCH;
-                                end
-                                OP_RET: if (sp > 0) begin
-                                    sp         <= sp - 1'b1;
-                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
-                                    stk_op     <= STK_OP_RET;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    instr_addr <= pc;
-                                    state      <= ST_STK_WAIT;
-                                end
-                                OP_PUSH: if (sp < STACK_DEPTH) begin
+                            if (exec_is_call) begin
+                                if (sp < STACK_DEPTH) begin
                                     stk_we    <= 1'b1;
                                     stk_waddr <= sp[SP_W-1:0];
-                                    stk_wdata <= exec_dst_val;
+                                    stk_wdata <= {{(DATA_W-ADDR_W){1'b0}}, pc};
                                     sp        <= sp + 1'b1;
                                 end
-                                OP_POP: if (sp > 0) begin
-                                    sp         <= sp - 1'b1;
-                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
-                                    load_dst   <= exec_dst;
-                                    stk_op     <= STK_OP_POP;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    instr_addr <= pc;
-                                    state      <= ST_STK_WAIT;
-                                end
-                                OP_PEAK: if (sp > 0) begin
-                                    stk_raddr  <= sp[SP_W-1:0] - 1'b1;
-                                    load_dst   <= exec_dst;
-                                    stk_op     <= STK_OP_PEAK;
-                                    pc         <= pc;
-                                    pc_plus1   <= pc_plus1;
-                                    exec_valid <= 1'b0;
-                                    instr_addr <= pc;
-                                    state      <= ST_STK_WAIT;
-                                end
-
-                                default: ;
-                            endcase
+                                pc         <= exec_imm17[ADDR_W-1:0];
+                                pc_plus1   <= exec_imm17[ADDR_W-1:0] + 1'b1;
+                                instr_addr <= exec_imm17[ADDR_W-1:0];
+                                exec_valid <= 1'b0;
+                                state      <= ST_IFETCH;
+                            end
+                            if (exec_is_ret && (sp > 0)) begin
+                                sp         <= sp - 1'b1;
+                                stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                stk_op     <= STK_OP_RET;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                instr_addr <= pc;
+                                state      <= ST_STK_WAIT;
+                            end
+                            if (exec_is_push && (sp < STACK_DEPTH)) begin
+                                stk_we    <= 1'b1;
+                                stk_waddr <= sp[SP_W-1:0];
+                                stk_wdata <= exec_dst_val;
+                                sp        <= sp + 1'b1;
+                            end
+                            if (exec_is_pop && (sp > 0)) begin
+                                sp         <= sp - 1'b1;
+                                stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                load_dst   <= exec_dst;
+                                stk_op     <= STK_OP_POP;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                instr_addr <= pc;
+                                state      <= ST_STK_WAIT;
+                            end
+                            if (exec_is_peak && (sp > 0)) begin
+                                stk_raddr  <= sp[SP_W-1:0] - 1'b1;
+                                load_dst   <= exec_dst;
+                                stk_op     <= STK_OP_PEAK;
+                                pc         <= pc;
+                                pc_plus1   <= pc_plus1;
+                                exec_valid <= 1'b0;
+                                instr_addr <= pc;
+                                state      <= ST_STK_WAIT;
+                            end
                         end
                     end
                 end
